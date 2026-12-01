@@ -11,6 +11,7 @@ Milestone M1 (standup drift), in progress.
 - Status-drift detection: the model reads one person's standup update next to their tickets, and code checks every answer before it counts. Nothing is sent or applied yet.
 - `hygienebot eval` measures detection on scenarios with known answers, using the connected model.
 - Proposals are stored, with a state for each step from found to applied. The same ticket and change is never raised twice, including after a no. An existing database is upgraded on start, after a snapshot.
+- The Jira client can move an issue to a status its workflow allows, and confirms the move landed. It can also create an issue, for setting up a test team.
 - A second scenario, a standup thread that is mostly chatter. It led to a rule in code: only a ticket's assignee can move it by what they say.
 
 ## 0.1.0, 2026-12-01

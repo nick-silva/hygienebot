@@ -151,6 +151,47 @@ class JiraTracker:
         ]
         return [name for name in names if name]
 
+    # --- writes ----------------------------------------------------------------
+
+    async def move_issue(self, key: str, to_status: str) -> None:
+        """Move an issue to a status its workflow allows, then confirm that it got there."""
+        raw = await self._get(f"/rest/api/3/issue/{key}/transitions")
+        move = next(
+            (
+                item
+                for item in _list(raw.get("transitions"))
+                if isinstance(item, dict) and _text(_dict(item.get("to")).get("name")) == to_status
+            ),
+            None,
+        )
+        if move is None:
+            raise PortError(
+                f"{key} cannot move to {to_status} from where it is now.",
+                "Look at the issue in Jira. Its status may have changed already.",
+            )
+        await self._call(
+            "POST",
+            f"/rest/api/3/issue/{key}/transitions",
+            json={"transition": {"id": _text(move.get("id"))}},
+        )
+        after = await self.get_issue(key)
+        if after.status != to_status:
+            raise PortError(f"Jira accepted the move, but {key} is still {after.status}.")
+
+    async def create_issue(
+        self, project: str, issue_type: str, summary: str, *, assignee_id: str | None = None
+    ) -> str:
+        """Create an issue and return its key. Used to set up a test team's tickets."""
+        fields: dict[str, Any] = {
+            "project": {"key": project},
+            "issuetype": {"name": issue_type},
+            "summary": summary,
+        }
+        if assignee_id:
+            fields["assignee"] = {"accountId": assignee_id}
+        created = await self._call("POST", "/rest/api/3/issue", json={"fields": fields})
+        return _text(created.get("key"))
+
     # --- the health check ------------------------------------------------------
 
     async def check(self) -> Health:
@@ -230,6 +271,8 @@ class JiraTracker:
             raise PortError(f"Jira asked the bot to slow down{after}.", "Try again later.")
         if status >= 400:
             raise PortError(f"Jira answered with status {status}.")
+        if status == 204 or not response.content:
+            return {}  # A change that Jira carried out, with nothing to say about it.
         try:
             data = response.json()
         except ValueError as error:

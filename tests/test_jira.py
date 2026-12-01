@@ -214,3 +214,61 @@ async def test_jira_is_built_from_its_settings() -> None:
     missing = connectors_from_env(default_registry(), env)["jira"]
     assert isinstance(missing, Misconfigured)
     assert "missing its api token" in missing.summary
+
+
+class Board:
+    """A site that can create an issue and move it, for the two writes the client has."""
+
+    def __init__(self, *, sticky: bool = False) -> None:
+        self.status = "To Do"
+        self.sticky = sticky
+        self.posted: list[tuple[str, Any]] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if request.method == "POST":
+            body = json.loads(request.content)
+            self.posted.append((path, body))
+            if path == "/rest/api/3/issue":
+                return httpx2.Response(201, json={"id": "10009", "key": "ATL-9"})
+            if not self.sticky:
+                self.status = {"21": "In Progress", "31": "Done"}[body["transition"]["id"]]
+            return httpx2.Response(204)
+        if path.endswith("/transitions"):
+            moves = [
+                {"id": "21", "to": {"name": "In Progress"}},
+                {"id": "31", "to": {"name": "Done"}},
+            ]
+            return httpx2.Response(200, json={"transitions": moves})
+        return httpx2.Response(200, json=issue("ATL-9", self.status))
+
+    def tracker(self) -> JiraTracker:
+        return JiraTracker(SITE, EMAIL, SECRET, transport=httpx2.MockTransport(self))
+
+
+async def test_an_issue_is_moved_by_its_transition_and_then_confirmed() -> None:
+    board = Board()
+    await board.tracker().move_issue("ATL-9", "Done")
+    assert board.posted == [("/rest/api/3/issue/ATL-9/transitions", {"transition": {"id": "31"}})]
+    assert board.status == "Done"
+
+    with pytest.raises(PortError, match="cannot move to Blocked"):
+        await board.tracker().move_issue("ATL-9", "Blocked")
+
+    stuck = Board(sticky=True)
+    with pytest.raises(PortError, match="is still To Do"):
+        await stuck.tracker().move_issue("ATL-9", "Done")
+
+
+async def test_an_issue_is_created_with_its_assignee() -> None:
+    board = Board()
+    key = await board.tracker().create_issue("ATL", "Task", "Write it down", assignee_id="a1")
+    assert key == "ATL-9"
+    assert board.posted[0][1] == {
+        "fields": {
+            "project": {"key": "ATL"},
+            "issuetype": {"name": "Task"},
+            "summary": "Write it down",
+            "assignee": {"accountId": "a1"},
+        }
+    }
