@@ -1,0 +1,66 @@
+"""A chat workspace held in memory."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+from hygienebot.connectors.base import Health
+from hygienebot.ports import ChannelMessage, ChatIdentity, ChatMember, PortError, SentMessage
+
+
+class FakeChat:
+    """Stands in for Slack. Records what the bot sends instead of sending it."""
+
+    def __init__(
+        self,
+        workspace: str,
+        members: Iterable[ChatMember] = (),
+        *,
+        bot_name: str = "Hygiene Bot",
+        missing_scopes: Sequence[str] = (),
+    ) -> None:
+        self.workspace = workspace
+        self.bot_name = bot_name
+        self.members: dict[str, ChatMember] = {member.id: member for member in members}
+        self.missing_scopes = tuple(missing_scopes)
+        self.channel_messages: list[ChannelMessage] = []
+        self.outbox: list[SentMessage] = []
+        self._tick = 0
+
+    def _next_ts(self) -> str:
+        self._tick += 1
+        return f"1700000000.{self._tick:06d}"
+
+    def post_as(self, member_id: str, channel: str, text: str) -> ChannelMessage:
+        """Put a message in a channel as one of the members, the way a teammate would."""
+        if member_id not in self.members:
+            raise PortError(f"No member with id '{member_id}' in this workspace.")
+        message = ChannelMessage(
+            channel=channel, author_id=member_id, text=text, ts=self._next_ts()
+        )
+        self.channel_messages.append(message)
+        return message
+
+    async def identity(self) -> ChatIdentity:
+        return ChatIdentity(bot_user_id="BOT", bot_name=self.bot_name, workspace=self.workspace)
+
+    async def send_direct_message(self, user_id: str, text: str) -> SentMessage:
+        if user_id not in self.members:
+            raise PortError(f"No member with id '{user_id}' in this workspace.")
+        sent = SentMessage(to_user_id=user_id, text=text, ts=self._next_ts())
+        self.outbox.append(sent)
+        return sent
+
+    async def check(self) -> Health:
+        if self.missing_scopes:
+            scopes = ", ".join(self.missing_scopes)
+            return Health.failing(
+                f"Slack accepted the token, but the app is missing a permission: {scopes}.",
+                f"Add {scopes} on the app's OAuth & Permissions page, reinstall the app, "
+                "then press Test.",
+            )
+        identity = await self.identity()
+        return Health.ok(
+            f"Connected to {identity.workspace} as {identity.bot_name}. "
+            f"{len(self.members)} member(s) visible."
+        )

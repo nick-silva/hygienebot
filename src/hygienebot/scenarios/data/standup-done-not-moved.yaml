@@ -1,0 +1,69 @@
+format: 0
+id: standup-done-not-moved
+title: Said "done" at standup, but the ticket never moved
+summary: >-
+  Three teammates post their standup updates. Priya says ATL-12 is done and
+  Dana says she is starting ATL-18, but neither ticket has moved. Sam's update
+  matches the tracker. A correct bot asks Priya and Dana to confirm one status
+  change each, and says nothing to Sam.
+
+team:
+  name: Atlas team
+  workspace: Example Workspace
+  channel: standup
+  members:
+    - {id: you, name: You, role: project_owner, viewer: true}
+    - {id: priya, name: Priya, role: engineer}
+    - {id: sam, name: Sam, role: engineer}
+    - {id: dana, name: Dana, role: engineer}
+
+tracker:
+  project: {key: ATL, name: Atlas}
+  workflow:
+    To Do: [In Progress]
+    In Progress: [In Review, Done, To Do]
+    In Review: [Done, In Progress]
+    Done: [In Progress]
+  issues:
+    - key: ATL-12
+      type: Story
+      summary: Retry failed imports automatically
+      status: In Progress
+      assignee: priya
+    - key: ATL-15
+      type: Story
+      summary: Show import progress on the admin page
+      status: In Progress
+      assignee: sam
+    - key: ATL-18
+      type: Bug
+      summary: Importer drops rows that have an empty date
+      status: To Do
+      assignee: dana
+
+chat:
+  messages:
+    - author: priya
+      text: >-
+        Yesterday: finished the retry logic, ATL-12 is done and merged.
+        Today: pairing with Dana on the empty-date bug.
+    - author: sam
+      text: >-
+        Still on ATL-15, the progress bar. Should have a draft up tomorrow.
+    - author: dana
+      text: >-
+        Starting ATL-18 today. No blockers.
+
+expected:
+  proposals:
+    - issue: ATL-12
+      gap: status_drift
+      to: priya
+      change: {field: status, from: In Progress, to: Done}
+      evidence: ATL-12 is done and merged
+    - issue: ATL-18
+      gap: status_drift
+      to: dana
+      change: {field: status, from: To Do, to: In Progress}
+      evidence: Starting ATL-18 today
+  quiet: [ATL-15]

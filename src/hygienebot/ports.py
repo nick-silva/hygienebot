@@ -1,0 +1,113 @@
+"""The interfaces the bot's logic depends on.
+
+Detection, routing and proposals talk to these ports, never to Slack or Jira
+directly. Real connectors and the in-memory fakes both implement them, which is
+what lets the same scenarios drive tests, the demo and the live sandbox.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol, TypeVar
+
+from pydantic import BaseModel
+
+SchemaT = TypeVar("SchemaT", bound=BaseModel)
+
+
+class PortError(Exception):
+    """An outside system refused a request. The message is safe to show."""
+
+
+class ModelOutputError(PortError):
+    """The model did not return output that matches the requested schema."""
+
+
+# --- chat -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ChatIdentity:
+    bot_user_id: str
+    bot_name: str
+    workspace: str
+
+
+@dataclass(frozen=True)
+class ChatMember:
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class ChannelMessage:
+    channel: str
+    author_id: str
+    text: str
+    ts: str
+
+
+@dataclass(frozen=True)
+class SentMessage:
+    to_user_id: str
+    text: str
+    ts: str
+
+
+class ChatPort(Protocol):
+    async def identity(self) -> ChatIdentity: ...
+
+    async def send_direct_message(self, user_id: str, text: str) -> SentMessage: ...
+
+
+# --- tracker ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TrackerUser:
+    account_id: str
+    display_name: str
+
+
+@dataclass(frozen=True)
+class TrackerProject:
+    key: str
+    name: str
+
+
+@dataclass(frozen=True)
+class TrackerIssue:
+    key: str
+    type: str
+    summary: str
+    status: str
+    assignee_id: str | None
+
+
+class TrackerPort(Protocol):
+    async def myself(self) -> TrackerUser: ...
+
+    async def list_projects(self) -> list[TrackerProject]: ...
+
+    async def get_issue(self, key: str) -> TrackerIssue: ...
+
+    async def search(
+        self,
+        *,
+        project: str | None = None,
+        status: str | None = None,
+        assignee_id: str | None = None,
+    ) -> list[TrackerIssue]: ...
+
+    async def transitions(self, key: str) -> list[str]:
+        """Statuses this issue may move to from where it is now."""
+        ...
+
+
+# --- model ------------------------------------------------------------------
+
+
+class ModelPort(Protocol):
+    async def complete(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+        """Return output validated against `schema`, or raise ModelOutputError."""
+        ...
