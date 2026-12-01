@@ -4,7 +4,7 @@ Seven milestones take the bot from an empty repository to a public v1.0. Each en
 
 A ticked box is a work package that has landed. "Maintainer's part" lists what only a person can do, such as creating accounts.
 
-**Now:** M0 is in progress.
+**Now:** M0 is built, and M1 is next.
 
 ## M0 Skeleton
 
@@ -21,7 +21,7 @@ The bot starts, connects to all three services and says hello.
 - [x] Documentation: quick start, reference pages and the published product requirements
 - [x] Container: one Docker image, one data volume, a Compose file
 - [x] Slack connector: manifest generator, Socket Mode connection, test DM
-- [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata. Built, and waiting for its first run against a real site
+- [x] Jira connector: thin client with login check, project list, issue read, search and transition metadata
 - [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
 - [x] Model connector, hosted: Anthropic, OpenAI, Google and any OpenAI-compatible endpoint, each with a schema test call. None has been run against a paid API yet
 - [x] Setup from the terminal: `hygienebot connect` for each connection, with secrets hidden and stored encrypted
@@ -29,8 +29,8 @@ The bot starts, connects to all three services and says hello.
 
 **Maintainer's part**
 
-- [ ] Create the free Slack workspace and two Slack apps, one for hands-on use and one for CI
-- [ ] Create the free Jira Cloud site, a bot account and its API token
+- [x] Create the free Slack workspace and its Slack app. A second app for CI comes with M1's nightly run
+- [x] Create the free Jira Cloud site, a bot account and its API token
 - [x] Create the public repository
 
 **Done when** a clean machine reaches a test DM in under 15 minutes, demo mode starts with no credentials, and CI is green.

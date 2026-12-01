@@ -25,7 +25,7 @@ Milestone M0 (skeleton), first part.
 - Connection settings can come from environment variables named `HYGIENEBOT_<CONNECTION>_<SETTING>`, until the setup wizard exists.
 - On a machine with a GPU guard file, a local model is called only inside `hygienebot gpu run`.
 - A container image and a Compose file. The image runs as an ordinary user with a read-only file system, and keeps everything in one volume at `/data`. CI builds it and runs the demo check inside it.
-- The Jira Cloud connection: a small read-only client that signs in with an API token, lists projects, reads and searches issues, and reads the statuses an issue may move to. Not yet run against a real site.
+- The Jira Cloud connection: a small read-only client that signs in with an API token, lists projects, reads and searches issues, and reads the statuses an issue may move to. Run against a real site.
 - Anthropic, through its own SDK, and Google, through its OpenAI-style endpoint, as model providers. Neither has been run against the real API.
 - Models with an API key: OpenAI, and any endpoint that speaks the OpenAI-style interface. The bot asks for strict structured output with a JSON schema. Checked live against a local server that speaks the interface, not yet against a paid hosted API.
 - The Slack connection. `hygienebot slack manifest` prints the link and the manifest that create the Slack app. `hygienebot doctor` checks the bot token and the app's permissions, then opens a Socket Mode connection and waits for Slack's greeting. `hygienebot hello --to MEMBER_ID` sends a test message. The checks have been run against a real workspace.

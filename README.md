@@ -4,7 +4,7 @@ A self-hosted Slack bot that keeps Jira in step with what the team actually says
 
 It listens where status is spoken (standup threads and meeting notes first, commits and builds later), compares that with the tracker and the team's own standards, and sends each owner a ready-to-apply fix by direct message. The owner accepts, edits, rejects with a note, or mutes. Nothing is written to Jira until a person says yes.
 
-> **Status: early.** Milestone M0 is in progress. Today the project runs in demo mode on a built-in sample team, with the data layer, the connection framework, health checks and the web shell in place. It can connect to a local model and to Slack, and check both. Its Jira connection is built but has not been run against a real site. It does not detect anything yet. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
+> **Status: early.** Milestone M0, the skeleton, is built. Today the project runs in demo mode on a built-in sample team, with the data layer, the connection framework, health checks and the web shell in place. It can connect to a local model and to Slack, and check both. It can connect to Jira and read projects and issues. It does not detect anything yet. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
 
 ## Try it in two minutes
 

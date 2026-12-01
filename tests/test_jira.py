@@ -1,8 +1,7 @@
 """The Jira client, against scripted replies.
 
-The reply shapes are written from memory of Atlassian's reference, which could
-not be fetched when this was built. They are to be replaced by recordings from
-a real site once one has been connected.
+The reply shapes follow Atlassian's reference. The client has since been run
+against a real site, where every read here behaved as these replies say.
 """
 
 from __future__ import annotations
