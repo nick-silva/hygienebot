@@ -1,4 +1,4 @@
-"""Command line: `hygienebot demo`, `doctor`, `new-key` and `gpu`.
+"""Command line: `hygienebot demo`, `doctor`, `hello`, `slack`, `gpu` and `new-key`.
 
 The `demo` and `doctor` reports are written to be pasted into a bug report: they
 pass through the redactor, show a secret only by its source, and write a home
@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -21,8 +22,14 @@ from pathlib import Path
 from hygienebot import __version__
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
 from hygienebot.connectors.base import HealthStatus
-from hygienebot.connectors.factory import settings_from_env
+from hygienebot.connectors.factory import described_in_env
 from hygienebot.connectors.registry import default_registry
+from hygienebot.connectors.slack_manifest import (
+    DEFAULT_NAME,
+    build_manifest,
+    create_app_url,
+    manifest_yaml,
+)
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
@@ -38,6 +45,7 @@ from hygienebot.gpuguard import (
     load_guard_config,
 )
 from hygienebot.gpuguard.containers import ContainerState
+from hygienebot.ports import PortError
 from hygienebot.redaction import configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError
@@ -56,6 +64,12 @@ GPU_MARKS = {
     ContainerState.ENGINE_OFF: "[STOPPED]",
     ContainerState.UNKNOWN: "[UNKNOWN]",
 }
+
+HELLO_TEXT = (
+    "Hello from Hygiene Bot. This is a test message. If you can read it, the Slack "
+    "connection works."
+)
+MEMBER_ID = re.compile(r"[UW][A-Z0-9]{5,}")
 
 EXIT_USAGE = 2
 EXIT_GPU_BUSY = 3
@@ -130,21 +144,89 @@ def run_doctor(args: argparse.Namespace) -> int:
         return run_demo(args)
 
     settings = Settings.from_env()
-    described = any(settings_from_env(spec, os.environ) for spec in default_registry().specs())
-    if not settings.data_dir.exists() and not described:
+    if not settings.data_dir.exists() and not described_in_env(default_registry(), os.environ):
         say(f"Hygiene Bot {__version__}")
         say(f"Data directory: {display_path(settings.data_dir)} (not created yet)")
         say(f"Database schema: none yet (this build expects {head_revision()})")
         say()
         say("Nothing is set up yet. Run `hygienebot demo` to see the bot on a sample team.")
-        say("docs/connections.md shows how to connect a local model today. The setup")
-        say("wizard and the Slack and Jira connections are later parts of milestone M0.")
+        say("docs/connections.md shows how to connect Slack and a local model today. The")
+        say("Jira connection and the setup wizard are later parts of milestone M0.")
         return 1
 
     runtime = open_runtime(settings)
     try:
         views = asyncio.run(runtime.connections.check_all(actor="doctor"))
         return 0 if report(runtime, views, "kept between runs") else 1
+    finally:
+        runtime.close()
+
+
+def run_slack_manifest(args: argparse.Namespace) -> int:
+    try:
+        manifest = build_manifest(args.name)
+    except ValueError as error:
+        raise ConfigError(str(error)) from error
+    # The link and the manifest are printed as they are. They hold no secret, and
+    # the redactor would mistake the encoded link for one.
+    if args.format == "link":
+        print(create_app_url(manifest), flush=True)
+    elif args.format == "yaml":
+        print(manifest_yaml(manifest), end="", flush=True)
+    else:
+        say("Create the Slack app")
+        say()
+        say("1. Open this link in a browser where you are signed in to Slack. Choose the")
+        say("   workspace and press Create.")
+        say()
+        print(create_app_url(manifest), flush=True)
+        say()
+        say("2. If the form does not arrive filled in, choose From a manifest on")
+        say("   https://api.slack.com/apps and paste this:")
+        say()
+        print(manifest_yaml(manifest), flush=True)
+        say("3. Install the app and collect its two tokens. docs/connections.md has the steps.")
+    return 0
+
+
+async def send_hello(runtime: Runtime, member_id: str) -> int:
+    view = await runtime.connections.check("slack", actor="hello")
+    if view.status is not HealthStatus.OK:
+        say(f"Slack is not ready, so no message was sent. {view.summary}")
+        if view.fix:
+            say(f"Fix: {view.fix}")
+        return 1
+    chat = runtime.connectors["slack"]
+    try:
+        await runtime.messages.send_direct(
+            chat,  # type: ignore[arg-type]  # a connector that passes its check is a chat port
+            member_id,
+            HELLO_TEXT,
+            actor="hello",
+            purpose="test message",
+        )
+    except PortError as error:
+        say(f"The message was not sent. {error}")
+        if error.fix:
+            say(f"Fix: {error.fix}")
+        return 1
+    say(f"Sent a test message to {member_id}. In Slack it is under Apps, from the bot.")
+    return 0
+
+
+def run_hello(args: argparse.Namespace) -> int:
+    if not MEMBER_ID.fullmatch(args.to):
+        complain(
+            "hygienebot: --to takes a Slack member ID, which looks like U followed by "
+            "letters and digits."
+        )
+        complain(
+            "            Copy it from your Slack profile: the three dots, then Copy member ID."
+        )
+        return EXIT_USAGE
+    runtime = open_runtime(Settings.from_env())
+    try:
+        return asyncio.run(send_hello(runtime, args.to))
     finally:
         runtime.close()
 
@@ -374,6 +456,24 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="check the install and every connection")
     doctor.add_argument("--demo", action="store_true", help="check the built-in demo instead")
     doctor.set_defaults(handler=run_doctor)
+
+    hello = commands.add_parser("hello", help="send yourself a test message in Slack")
+    hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your Slack member ID")
+    hello.set_defaults(handler=run_hello)
+
+    slack = commands.add_parser("slack", help="help with the Slack connection")
+    slack_commands = slack.add_subparsers(dest="slack_command", required=True)
+    slack_manifest = slack_commands.add_parser(
+        "manifest", help="print the link and the manifest that create the Slack app"
+    )
+    slack_manifest.add_argument("--name", default=DEFAULT_NAME, help="the app's name in Slack")
+    slack_manifest.add_argument(
+        "--format",
+        choices=("guide", "link", "yaml"),
+        default="guide",
+        help="the steps with both (default), only the link, or only the manifest",
+    )
+    slack_manifest.set_defaults(handler=run_slack_manifest)
 
     new_key = commands.add_parser(
         "new-key", help="print a new secret key for HYGIENEBOT_SECRET_KEY"

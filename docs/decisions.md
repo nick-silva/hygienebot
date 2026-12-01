@@ -135,3 +135,9 @@ D-020 later changed how the GPU is freed: by stopping the listed containers inst
 *2026-11-30.* When a GPU guard file exists, the bot refuses to call a local model on the same machine unless the call comes from a command that `hygienebot gpu run` started.
 
 **Why.** A check made only at the moment of a call would let the model stay in memory afterwards, and a container started later would meet it on the GPU. Inside a guarded run every call sits between a stop and a hand-back that unloads the model.
+
+## D-023 Slack through its own library, without a second HTTP stack
+
+*2026-11-30.* The Slack connection uses Slack's Python SDK with its built-in synchronous clients, and runs each call on a worker thread. Bolt, which builds on the same SDK, joins when the bot starts handling events in milestone M1.
+
+**Why.** The SDK's asynchronous clients need a second HTTP library with compiled parts. Its synchronous ones need nothing beyond the SDK, which is pure Python, and the bot makes few Slack calls. Reconnecting Socket Mode is the part worth not writing in-house, and the SDK has it.

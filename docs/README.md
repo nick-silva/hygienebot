@@ -8,7 +8,7 @@ Start with the quick start. Everything else is reference.
 | [Architecture](architecture.md) | The parts of the bot, how they fit, and what exists today |
 | [Security and keys](security.md) | Where secrets live, and the checks that keep them out of this public repository |
 | [Scenarios](scenarios.md) | The scenario file format and how to add a scenario |
-| [Connections](connections.md) | Which connections can be made today, and how to connect and check a local model |
+| [Connections](connections.md) | Which connections can be made today, and how to connect and check a local model and Slack |
 | [GPU guard](gpu-guard.md) | Giving a local-model run the graphics card to itself, on a machine that shares it |
 | [Development](development.md) | Setup, commands, conventions and the dependency policy |
 | [Roadmap](roadmap.md) | Milestones M0 to M6, with what is done |

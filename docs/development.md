@@ -23,6 +23,7 @@ The last line turns on the hooks that scan each commit and push. This repository
 | `uv run mypy` | Type-checks in strict mode. |
 | `uv run hygienebot demo` | Runs the bot on the built-in sample team. |
 | `uv run hygienebot demo --check` | Boots the demo, checks every connection and exits. |
+| `uv run hygienebot slack manifest` | Prints the link and the manifest that create the Slack app. |
 | `uv run hygienebot gpu run -- COMMAND` | Runs a command that loads a local model, with the graphics card to itself. See [GPU guard](gpu-guard.md). |
 | `python scripts/public_guard.py --all --history` | Scans every tracked file and every commit, as CI does. |
 
@@ -37,14 +38,14 @@ src/hygienebot/
   redaction.py     keeps secrets out of logs and output
   datahome/        database, migrations, snapshots, encrypted secrets
   migrations/      Alembic revisions
-  connectors/      connector declarations, registry, health probes and the local-model connector
+  connectors/      connector declarations, registry, health probes, and the Slack and local-model connectors
   ports.py         the chat, tracker and model interfaces
   fakes/           in-memory stand-ins for the three ports
   scenarios/       scenario format, loader and built-in scenarios
   gpuguard/        gives a local-model run the graphics card to itself
   services/        the one write path
   web/             server-rendered pages
-  cli.py           demo, doctor, new-key, gpu
+  cli.py           demo, doctor, hello, slack, gpu, new-key
 scripts/
   public_guard.py  the scanner behind the hooks and CI
 tests/             one test module per part
@@ -83,6 +84,7 @@ Each dependency is a supply-chain risk and a setup cost, so the list is short.
 | cryptography | Encrypting stored tokens |
 | FastAPI, Jinja2, uvicorn | Server-rendered web pages in the bot's own process |
 | Pydantic | One definition validates settings, scenario files and model output |
+| Slack SDK | Slack's own client for its Web API and Socket Mode. Pure Python, with no dependencies of its own |
 | httpx2 | One HTTP client for the model server and, later, the tracker: separate time limits for connecting and answering, cancellation, and a test transport. It is the maintained successor to httpx, which the web test client used to need |
 | PyYAML | Scenario files that are pleasant to write by hand |
 

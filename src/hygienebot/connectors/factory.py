@@ -1,8 +1,8 @@
 """Turning settings into live connectors.
 
-Until the setup wizard exists, a connection's settings come from environment
-variables named HYGIENEBOT_<KIND>_<SETTING>. The wizard will store the same
-settings in the database.
+Until the setup wizard exists, a connection's settings and secrets come from
+environment variables named HYGIENEBOT_<KIND>_<NAME>. The wizard will store
+the same things in the database, with the secrets encrypted.
 """
 
 from __future__ import annotations
@@ -17,11 +17,14 @@ from hygienebot.config import ENV_PREFIX, ConfigError
 from hygienebot.connectors.base import Connector, ConnectorSpec, Health
 from hygienebot.connectors.ollama import DEFAULT_BASE_URL, Gate, OllamaModel
 from hygienebot.connectors.registry import ConnectorRegistry
-from hygienebot.connectors.specs import LlmConfig
+from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
+from hygienebot.connectors.specs import SLACK_SPEC, LlmConfig
 from hygienebot.gpuguard import GpuBusyError, GpuGuard, guard_file_path, load_guard_config
 from hygienebot.ports import PortError
+from hygienebot.redaction import REDACTOR
 
 Env = Mapping[str, str]
+Secrets = Mapping[str, str]
 
 
 def env_name(kind: str, setting: str) -> str:
@@ -36,6 +39,28 @@ def settings_from_env(spec: ConnectorSpec, env: Env) -> dict[str, str]:
         if value:
             found[setting] = value
     return found
+
+
+def secrets_from_env(spec: ConnectorSpec, env: Env) -> dict[str, str]:
+    """The secrets for one connector that the environment supplies.
+
+    Each one is handed to the redactor at once, so it cannot appear in a log
+    line, a report or an error message from here on.
+    """
+    found: dict[str, str] = {}
+    for field in spec.secret_fields:
+        value = env.get(field.env_var(spec.kind))
+        if value:
+            REDACTOR.register(value)
+            found[field.name] = value
+    return found
+
+
+def described_in_env(registry: ConnectorRegistry, env: Env) -> bool:
+    """True when the environment says anything about any connection."""
+    return any(
+        settings_from_env(spec, env) or secrets_from_env(spec, env) for spec in registry.specs()
+    )
 
 
 class Misconfigured:
@@ -78,7 +103,7 @@ def local_model_gate(address: str, env: Env) -> Gate | None:
     return GuardGate(GpuGuard(config, guard_file_path(env).parent), env)
 
 
-def build_model(config: BaseModel, env: Env) -> Connector:
+def build_model(config: BaseModel, _secrets: Secrets, env: Env) -> Connector:
     assert isinstance(config, LlmConfig)  # noqa: S101 - the registry pairs kind and settings
     if config.provider != "ollama":
         return Misconfigured(
@@ -96,7 +121,25 @@ def build_model(config: BaseModel, env: Env) -> Connector:
     return OllamaModel(config.model, base_url=address, gate=gate)
 
 
-BUILDERS: dict[str, Callable[[Any, Env], Connector]] = {"llm": build_model}
+def build_slack(_config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
+    # A swapped pair of tokens is the usual mistake, and Slack's own error for it
+    # is hard to read. The message names the setting and never repeats a value.
+    checks = (("bot_token", BOT_TOKEN_PREFIX, "bot"), ("app_token", APP_TOKEN_PREFIX, "app-level"))
+    for name, prefix, kind in checks:
+        if not secrets[name].startswith(prefix):
+            variable = env_name(SLACK_SPEC.kind, name)
+            return Misconfigured(
+                f"The value in {variable} is not a Slack {kind} token.",
+                f"A Slack {kind} token starts with {prefix}. Check that the two tokens "
+                f"are not swapped.",
+            )
+    return SlackChat(secrets["bot_token"], secrets["app_token"])
+
+
+BUILDERS: dict[str, Callable[[Any, Secrets, Env], Connector]] = {
+    "llm": build_model,
+    "slack": build_slack,
+}
 
 
 def _problems(error: ValidationError) -> str:
@@ -107,11 +150,12 @@ def _problems(error: ValidationError) -> str:
 
 
 def connectors_from_env(registry: ConnectorRegistry, env: Env) -> dict[str, Connector]:
-    """Build a connector for every kind the environment has settings for."""
+    """Build a connector for every kind the environment has settings or secrets for."""
     live: dict[str, Connector] = {}
     for spec in registry.specs():
         raw = settings_from_env(spec, env)
-        if not raw:
+        secrets = secrets_from_env(spec, env)
+        if not raw and not secrets:
             continue
         builder = BUILDERS.get(spec.kind)
         if builder is None:
@@ -129,5 +173,12 @@ def connectors_from_env(registry: ConnectorRegistry, env: Env) -> dict[str, Conn
                 f"Correct the settings ({names}), or add the one that is missing.",
             )
             continue
-        live[spec.kind] = builder(config, env)
+        absent = [f for f in spec.secret_fields if f.required and f.name not in secrets]
+        if absent:
+            live[spec.kind] = Misconfigured(
+                f"{spec.title} is missing its {absent[0].label.lower()}.",
+                f"Set {absent[0].env_var(spec.kind)}. {absent[0].help}",
+            )
+            continue
+        live[spec.kind] = builder(config, secrets, env)
     return live

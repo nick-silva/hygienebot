@@ -1,0 +1,179 @@
+"""Slack, through its Web API.
+
+The bot token speaks for the bot. The app-level token opens Socket Mode, the
+connection the bot makes outward so that Slack never has to reach it. Calls go
+through Slack's own Python library, which is synchronous here, so each one
+runs on a worker thread.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any, TypeVar
+
+from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web import SlackResponse
+
+from hygienebot.connectors.base import Health
+from hygienebot.connectors.slack_manifest import BOT_SCOPES
+from hygienebot.ports import ChatIdentity, PortError, SentMessage
+
+BOT_TOKEN_PREFIX = "xoxb-"  # noqa: S105 - how a bot token starts, not a token
+APP_TOKEN_PREFIX = "xapp-"  # noqa: S105 - how an app-level token starts, not a token
+SLACK_API = "https://slack.com/api/"
+REQUEST_SECONDS = 15
+
+FIX_COPY_AGAIN = (
+    "Copy the Bot User OAuth Token again from the app's OAuth & Permissions page, then test again."
+)
+REINSTALL = "Reinstall the app to the workspace, then use the new bot token."
+UPDATE_MANIFEST = (
+    "Run `hygienebot slack manifest`, paste the result into the app's App Manifest page, "
+    "reinstall the app to the workspace, then test again."
+)
+FIX_SOCKET_MODE = (
+    "On the app's Basic Information page, create an app-level token with the "
+    "connections:write scope, and check that Socket Mode is switched on."
+)
+MEMBER_ID_HELP = (
+    "Copy the member ID from the person's Slack profile: the three dots, then Copy member ID."
+)
+
+# What Slack's error codes mean for the person setting the bot up.
+BOT_TOKEN_ERRORS: dict[str, tuple[str, str]] = {
+    "invalid_auth": ("Slack did not accept the bot token.", FIX_COPY_AGAIN),
+    "not_authed": ("Slack did not accept the bot token.", FIX_COPY_AGAIN),
+    "account_inactive": ("The Slack app was removed from the workspace.", REINSTALL),
+    "token_revoked": ("The bot token was revoked.", REINSTALL),
+    "token_expired": (
+        "The bot token has expired.",
+        "Switch token rotation off in the app's settings, reinstall the app, "
+        "then use the new bot token.",
+    ),
+    "not_allowed_token_type": (
+        "Slack does not accept this kind of token here.",
+        f"The bot token starts with {BOT_TOKEN_PREFIX} and the app-level token with "
+        f"{APP_TOKEN_PREFIX}. Check that they are not swapped.",
+    ),
+    "ratelimited": ("Slack asked the bot to slow down.", "Wait a minute, then try again."),
+}
+MESSAGE_ERRORS: dict[str, tuple[str, str]] = {
+    "user_not_found": ("Slack has no member with that ID in this workspace.", MEMBER_ID_HELP),
+    "users_not_found": ("Slack has no member with that ID in this workspace.", MEMBER_ID_HELP),
+    "user_disabled": ("That member's account is deactivated.", "Choose an active member."),
+    "cannot_dm_bot": ("A bot cannot receive a direct message.", "Choose a person."),
+    "channel_not_found": ("Slack could not open a conversation with that member.", MEMBER_ID_HELP),
+}
+
+T = TypeVar("T")
+
+
+def _field(response: SlackResponse, name: str) -> str:
+    value = response.get(name)
+    return value if isinstance(value, str) else ""
+
+
+def granted_scopes(response: SlackResponse) -> set[str] | None:
+    """The permissions Slack says the token has, or None when it did not say."""
+    for name, value in response.headers.items():
+        if name.lower() == "x-oauth-scopes":
+            return {scope.strip() for scope in str(value).split(",") if scope.strip()}
+    return None
+
+
+class SlackChat:
+    def __init__(
+        self,
+        bot_token: str,
+        app_token: str,
+        *,
+        base_url: str | None = None,
+    ) -> None:
+        self._client = WebClient(
+            token=bot_token, base_url=base_url or SLACK_API, timeout=REQUEST_SECONDS
+        )
+        self._app_token = app_token
+
+    # --- the port --------------------------------------------------------------
+
+    async def identity(self) -> ChatIdentity:
+        response = await self._ask(self._client.auth_test, BOT_TOKEN_ERRORS)
+        return ChatIdentity(
+            bot_user_id=_field(response, "user_id"),
+            bot_name=_field(response, "user"),
+            workspace=_field(response, "team"),
+        )
+
+    async def send_direct_message(self, user_id: str, text: str) -> SentMessage:
+        errors = BOT_TOKEN_ERRORS | MESSAGE_ERRORS
+        opened = await self._ask(lambda: self._client.conversations_open(users=user_id), errors)
+        channel: Any = opened.get("channel")
+        channel_id = channel.get("id") if isinstance(channel, dict) else None
+        if not isinstance(channel_id, str):
+            raise PortError("Slack opened the conversation but did not say where it is.")
+        posted = await self._ask(
+            lambda: self._client.chat_postMessage(channel=channel_id, text=text), errors
+        )
+        return SentMessage(to_user_id=user_id, text=text, ts=_field(posted, "ts"))
+
+    # --- the health check ------------------------------------------------------
+
+    async def check(self) -> Health:
+        """Prove both tokens work, and that the app has every permission it needs."""
+        try:
+            who = await self._ask(self._client.auth_test, BOT_TOKEN_ERRORS)
+        except PortError as error:
+            return Health.failing(str(error), error.fix or FIX_COPY_AGAIN)
+
+        granted = granted_scopes(who)
+        missing = [scope for scope in BOT_SCOPES if granted is not None and scope not in granted]
+        if missing:
+            return Health.failing(
+                "Slack accepted the bot token, but the app is missing a permission: "
+                f"{', '.join(missing)}.",
+                UPDATE_MANIFEST,
+            )
+
+        try:
+            await self._ask(
+                lambda: self._client.apps_connections_open(app_token=self._app_token), {}
+            )
+        except PortError as error:
+            return Health.failing(
+                f"The bot token works, but Slack would not open Socket Mode. {error}",
+                FIX_SOCKET_MODE,
+            )
+        return Health.ok(
+            f"Connected to {_field(who, 'team')} as {_field(who, 'user')}. "
+            "Socket Mode is available."
+        )
+
+    # --- internals -------------------------------------------------------------
+
+    async def _ask(
+        self, call: Callable[[], SlackResponse], known: dict[str, tuple[str, str]]
+    ) -> SlackResponse:
+        """Run one Web API call on a worker thread and put its failure in plain words."""
+        try:
+            return await asyncio.to_thread(call)
+        except SlackApiError as error:
+            code = error.response.get("error") if error.response is not None else None
+            code = code if isinstance(code, str) else "an unreadable reply"
+            if code == "missing_scope":
+                needed = error.response.get("needed")
+                detail = f": {needed}" if isinstance(needed, str) and needed else ""
+                raise PortError(
+                    f"The Slack app is missing a permission{detail}.", UPDATE_MANIFEST
+                ) from error
+            if code in known:
+                summary, fix = known[code]
+                raise PortError(summary, fix) from error
+            raise PortError(f"Slack refused the request ({code}).") from error
+        except OSError as error:
+            # The library lets network failures through as they are.
+            raise PortError(
+                f"Slack could not be reached ({type(error).__name__}).",
+                "Check the network connection of the machine the bot runs on.",
+            ) from error

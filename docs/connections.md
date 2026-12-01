@@ -5,14 +5,14 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 | Connection | Today |
 | --- | --- |
 | Language model | A local model through [Ollama](https://ollama.com). Hosted providers with an API key come later in milestone M0. |
-| Slack | Not built yet. Demo mode uses a stand-in. |
+| Slack | Built from Slack's documentation and tested against a stand-in for its Web API. It has not been run against a real workspace yet, so expect rough edges. |
 | Jira Cloud | Not built yet. Demo mode uses a stand-in. |
 
 The [roadmap](roadmap.md) shows the order.
 
 ## Settings come from the environment, for now
 
-Until the setup wizard exists, a connection's settings are environment variables named `HYGIENEBOT_<CONNECTION>_<SETTING>`. The wizard will store the same settings in the bot's database.
+Until the setup wizard exists, a connection's settings and secrets are environment variables named `HYGIENEBOT_<CONNECTION>_<NAME>`. The wizard will store the same things in the bot's database, with the secrets encrypted.
 
 ## A local model
 
@@ -79,6 +79,89 @@ uv run hygienebot gpu run -- uv run hygienebot doctor
 The guard stops the listed containers first, and afterwards unloads the model and starts them again. Outside a guarded run the check fails without calling the model, and says so.
 
 A model server on another machine is not guarded, because its GPU is not this machine's.
+
+## Slack
+
+Each workspace creates its own Slack app, so the tokens belong to your team and never to this project.
+
+### 1. Create the app
+
+```sh
+uv run hygienebot slack manifest
+```
+
+The command prints a link. Open it in a browser where you are signed in to Slack, choose the workspace and press Create. If the form does not arrive filled in, choose "From a manifest" and paste the manifest the command also prints.
+
+The app asks for the permissions today's features need and no more:
+
+| Permission | Why |
+| --- | --- |
+| `chat:write` | Send messages as the bot. |
+| `im:write` | Open a direct message with one person. |
+
+It also switches on Socket Mode. The bot opens the connection to Slack itself, so Slack never needs an address to reach the bot. When a later feature needs another permission, the manifest changes and the health check names what is missing.
+
+### 2. Install it and collect two tokens
+
+On the app's pages at api.slack.com:
+
+1. **Install App**, then **Install to Workspace**, then Allow.
+2. **OAuth & Permissions**: copy the **Bot User OAuth Token**. It starts with `xoxb-`.
+3. **Basic Information**, under **App-Level Tokens**: generate a token with the `connections:write` scope and copy it. It starts with `xapp-`.
+
+### 3. Give the bot the tokens
+
+Set them as environment variables without typing them on a command line, where the shell would save them in its history. Each of these asks for the value and hides what you paste.
+
+In bash:
+
+```sh
+read -rs HYGIENEBOT_SLACK_BOT_TOKEN && export HYGIENEBOT_SLACK_BOT_TOKEN
+read -rs HYGIENEBOT_SLACK_APP_TOKEN && export HYGIENEBOT_SLACK_APP_TOKEN
+```
+
+In PowerShell:
+
+```powershell
+$env:HYGIENEBOT_SLACK_BOT_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "Bot token" -AsSecureString)).Password
+$env:HYGIENEBOT_SLACK_APP_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "App-level token" -AsSecureString)).Password
+```
+
+Never put a token in a file inside this repository, in a chat, or in an issue. [Security and keys](security.md) says what to do if one leaks.
+
+### 4. Check it and say hello
+
+```sh
+uv run hygienebot doctor
+```
+
+```text
+  [OK]      Slack (required): Connected to Acme Sandbox as hygienebot. Socket Mode is available.
+```
+
+The check proves the bot token, compares the app's permissions with the manifest, and asks Slack to open Socket Mode with the app-level token. The report never shows a token.
+
+Then send yourself a test message. Your member ID is in your Slack profile: the three dots, then **Copy member ID**. It is a capital U followed by letters and digits.
+
+```sh
+uv run hygienebot hello --to MEMBER_ID
+```
+
+The message arrives under **Apps** in Slack, from the bot.
+
+### When the Slack check fails
+
+| The report says | What to do |
+| --- | --- |
+| Slack did not accept the bot token | Copy the Bot User OAuth Token again. |
+| The value is not a Slack bot token, or not an app-level token | The two tokens are probably swapped. |
+| The app is missing a permission | Run `hygienebot slack manifest`, paste the manifest into the app's App Manifest page, and reinstall the app. |
+| Slack would not open Socket Mode | Create the app-level token with the `connections:write` scope, and check that Socket Mode is on. |
+| The Slack app was removed, or the token was revoked | Reinstall the app and use the new bot token. |
+
+### What the Slack connection does not do yet
+
+The bot does not yet keep a Socket Mode connection open, read any channel or respond to anything. Those arrive with standup capture in milestone M1. Today it can prove the connection and send a message.
 
 ## What is sent to the model
 

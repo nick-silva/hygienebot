@@ -1,6 +1,6 @@
 # Architecture
 
-The bot is designed as one process: a chat connection, a web server, a scheduler and a detection engine, sharing one data directory. Today the data layer, the connection framework, the stand-ins, the web shell and the connector for a local model exist. The scheduler, the detection engine and the Slack and Jira connections do not yet. This page describes what exists, and the full design is in the [product requirements](prd/prd.md).
+The bot is designed as one process: a chat connection, a web server, a scheduler and a detection engine, sharing one data directory. Today the data layer, the connection framework, the stand-ins, the web shell and the connectors for a local model and for Slack exist. The scheduler, the detection engine and the Jira connection do not yet. This page describes what exists, and the full design is in the [product requirements](prd/prd.md).
 
 ## What exists today
 
@@ -69,10 +69,14 @@ Sign-in and roles arrive with the setup wizard. Until then the web shell runs on
 
 The first real connector calls a local model through Ollama's own HTTP interface. Each call passes a JSON schema that the server enforces while the model writes, and the reply is validated again before anything uses it. The connector's health check makes one such call and reports the speed and how much of the model is on the GPU. Until the setup wizard exists, its settings come from environment variables. [Connections](connections.md) has the details.
 
+## Slack
+
+The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. The connector has been tested against a stand-in for Slack's Web API and not yet against a real workspace. Holding a Socket Mode connection open and reading channels arrive in milestone M1. [Connections](connections.md) has the setup steps.
+
 ## The GPU guard
 
 A local model and another GPU workload cannot share one graphics card. The guard in `gpuguard/` stops the containers a person has listed, runs a command, unloads the model and starts the containers again, in that order. It talks to the `docker` command and to the model server's HTTP interface, uses only the standard library, and takes an operating-system lock so two guarded runs cannot overlap. When it cannot confirm something it refuses, or leaves a container stopped and says so. On a machine with a guard file, the local-model connector makes a call only inside a guarded run. The [GPU guard](gpu-guard.md) page describes it.
 
 ## What comes next
 
-The remaining M0 work adds the other real connectors (Slack over Socket Mode, a thin Jira Cloud client, and hosted model providers), the setup wizard and a container image. The [roadmap](roadmap.md) lists every work package.
+The remaining M0 work adds a thin Jira Cloud client, hosted model providers, the setup wizard and a container image. The [roadmap](roadmap.md) lists every work package.

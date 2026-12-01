@@ -20,6 +20,7 @@ from hygienebot.datahome.migrate import MigrationResult, upgrade
 from hygienebot.datahome.paths import DataHome
 from hygienebot.datahome.secrets import SecretStore, load_or_create_key
 from hygienebot.services.connections import ConnectionService
+from hygienebot.services.messages import MessageService
 
 if TYPE_CHECKING:
     from hygienebot.demo import DemoState
@@ -36,6 +37,7 @@ class Runtime:
     key_source: str
     registry: ConnectorRegistry
     connections: ConnectionService
+    messages: MessageService
     migration: MigrationResult
     connectors: dict[str, Connector] = field(default_factory=dict)
     demo: DemoState | None = None
@@ -76,6 +78,7 @@ def open_runtime(
         secrets = SecretStore(sessions, cipher, clock)
         connections = ConnectionService(sessions, registry, live.get, clock)
         connections.ensure_rows()
+        messages = MessageService(sessions, clock)
     except BaseException:
         engine.dispose()
         raise
@@ -90,6 +93,7 @@ def open_runtime(
         key_source=key_source,
         registry=registry,
         connections=connections,
+        messages=messages,
         migration=migration,
         connectors=live,
     )
