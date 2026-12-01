@@ -79,7 +79,7 @@ A line containing the words `public-guard: allow` is skipped by the content rule
 
 If the guard cannot run, it exits with an error and nothing is committed or pushed. A guard that cannot run is treated as a failure, never as a pass.
 
-Two more layers sit behind the guard. CI also runs [gitleaks](https://github.com/gitleaks/gitleaks) over the full history, and GitHub's secret scanning with push protection is switched on for the repository.
+Two more layers sit behind the guard. CI also runs [gitleaks](https://github.com/gitleaks/gitleaks) over the full history, and GitHub's secret scanning with push protection is switched on for the repository. A gitleaks finding that turns out not to be a secret is recorded in `.gitleaksignore` with the reason.
 
 ### What the guard cannot do
 

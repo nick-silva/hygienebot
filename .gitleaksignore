@@ -1,0 +1,8 @@
+# Findings gitleaks reported that were reviewed and are not secrets.
+# One fingerprint per line: commit, file, rule and line. Each needs a reason here.
+#
+# Test data: a command-line template whose password is a {placeholder}, used to
+# prove that our own scanner and log redactor catch that shape. Both lines have
+# since been rewritten to assemble the string at run time.
+1f9b4e096f579cf80c29d5969d41c0991a400b81:tests/samples.py:curl-auth-user:98
+1f9b4e096f579cf80c29d5969d41c0991a400b81:tests/test_redaction.py:curl-auth-user:92

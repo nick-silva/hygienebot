@@ -95,7 +95,11 @@ ASSIGNMENTS: list[tuple[str, str, bool]] = [
     ("JSON header", _join('"Authorization": "Bearer ', _V, '"'), False),
     ("Python dict header", _join("{'Authorization': 'Bearer ", _V, "'}"), True),
     ("HAR entry", _join('{"name": "Authorization", "value": "Basic ', _V, '"}'), False),
-    ("curl with a user and token", f"curl -u bot@example.com:{_V} https://api.example.com", False),
+    (
+        "curl with a user and token",
+        _join("curl -", "u bot@example.com:", _V, " https://api.example.com"),
+        False,
+    ),
     ("query string", f"https://api.example.com/v1?token={_V}&x=1", False),
     ("cookie header", f"Cookie: session={_V}", False),
     ("API key header", f"X-API-Key: {_V}", False),

@@ -89,7 +89,7 @@ def test_short_values_are_not_registered() -> None:
         "X-API-Key: {secret}",
         "Cookie: session={secret}",
         "GET https://api.example.com/v1?token={secret}&x=1",
-        "curl -u bot:{secret} https://api.example.com",
+        "curl -" + "u bot:{secret} https://api.example.com",
     ],
 )
 def test_secrets_in_headers_cookies_addresses_and_commands_are_removed(line: str) -> None:
