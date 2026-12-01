@@ -20,7 +20,7 @@ The bot starts, connects to all three services and says hello.
 - [x] Demo mode v0: boots on stand-ins and one seed scenario, with no credentials
 - [x] Documentation: quick start, reference pages and the published product requirements
 - [x] Container: one Docker image, one data volume, a Compose file
-- [ ] Slack connector: manifest generator, Socket Mode connection, test DM
+- [x] Slack connector: manifest generator, Socket Mode connection, test DM
 - [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata. Built, and waiting for its first run against a real site
 - [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
 - [x] Model connector, hosted: Anthropic, OpenAI, Google and any OpenAI-compatible endpoint, each with a schema test call. None has been run against a paid API yet

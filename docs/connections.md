@@ -5,7 +5,7 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 | Connection | Today |
 | --- | --- |
 | Language model | A local model through [Ollama](https://ollama.com), or Anthropic, OpenAI, Google or any OpenAI-compatible endpoint with an API key. Only the local route has been run for real. |
-| Slack | Both tokens, the permissions check and a Socket Mode connection, all run against a real workspace. The automated tests use a stand-in for Slack's Web API. |
+| Slack | Both tokens, the permissions check, a Socket Mode connection and a test message, all run against a real workspace. The automated tests use a stand-in for Slack's Web API. |
 | Jira Cloud | Built, with an API token on a bot account. It has not been run against a real site yet, so expect rough edges. |
 
 The [roadmap](roadmap.md) shows the order.
