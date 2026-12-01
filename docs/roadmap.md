@@ -4,7 +4,7 @@ Seven milestones take the bot from an empty repository to a public v1.0. Each en
 
 A ticked box is a work package that has landed. "Maintainer's part" lists what only a person can do, such as creating accounts.
 
-**Now:** M0 is built, and M1 is next.
+**Now:** M0 is built and released as 0.1.0. M1 is in progress, starting with detection.
 
 ## M0 Skeleton
 

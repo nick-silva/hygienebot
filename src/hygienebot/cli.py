@@ -19,6 +19,7 @@ import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from hygienebot import __version__
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
@@ -41,6 +42,8 @@ from hygienebot.connectors.slack_manifest import (
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
+from hygienebot.detection import score
+from hygienebot.detection.run import detect_in_scenario
 from hygienebot.gpuguard import (
     GUARDED_RUN_ENV,
     Claim,
@@ -53,10 +56,10 @@ from hygienebot.gpuguard import (
     load_guard_config,
 )
 from hygienebot.gpuguard.containers import ContainerState
-from hygienebot.ports import PortError
+from hygienebot.ports import ModelPort, PortError
 from hygienebot.redaction import REDACTOR, configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
-from hygienebot.scenarios import ScenarioError
+from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.services.connections import ConnectionView
 
 STATUS_MARKS = {
@@ -348,6 +351,53 @@ def run_hello(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def run_eval(args: argparse.Namespace) -> int:
+    """Run the detector on scenarios with known answers, using the connected model."""
+    scenarios = [get_builtin(args.scenario)] if args.scenario else builtin_scenarios()
+    runtime = open_runtime(Settings.from_env())
+    try:
+        model = runtime.connectors.get("llm")
+        if model is None or not hasattr(model, "complete"):
+            say("No usable model is connected, so there is nothing to evaluate with.")
+            say("Run `hygienebot connect llm` first. docs/connections.md has the steps.")
+            return 1
+        label = getattr(model, "label", "the connected model")
+        say(f"Evaluating status-drift detection with {label}")
+        say()
+        expected = correct = proposed = 0
+        perfect = True
+        for scenario in scenarios:
+            try:
+                proposals = asyncio.run(detect_in_scenario(scenario, cast(ModelPort, model)))
+            except PortError as error:
+                say(f"{scenario.id}: stopped. {error}")
+                if error.fix:
+                    say(f"  Fix: {error.fix}")
+                return 1
+            result = score(scenario, proposals)
+            expected, correct = expected + result.expected, correct + result.correct
+            proposed += result.proposed
+            perfect = perfect and result.perfect
+            say(f"{scenario.id}: {result.correct} of {result.expected} expected proposals found")
+            for proposal in proposals:
+                say(
+                    f"  proposed to {proposal.to}: {proposal.issue} {proposal.from_value} -> "
+                    f'{proposal.to_value}, because they said "{proposal.evidence}"'
+                )
+            for issue, person, before, after in result.missed:
+                say(f"  MISSED: {issue} {before} -> {after}, for {person}")
+            for issue, person, before, after in result.wrong:
+                say(f"  WRONG: {issue} {before} -> {after}, to {person}")
+        say()
+        precision = correct / proposed if proposed else 1.0
+        recall = correct / expected if expected else 1.0
+        say(f"Precision {precision:.0%} ({correct} of {proposed} proposals were right)")
+        say(f"Recall {recall:.0%} ({correct} of {expected} expected proposals were found)")
+        return 0 if perfect else 1
+    finally:
+        runtime.close()
+
+
 def run_new_key(_args: argparse.Namespace) -> int:
     # Printed on purpose and exactly once: the person running this needs the value
     # to set HYGIENEBOT_SECRET_KEY. It is not stored or logged anywhere. The note
@@ -585,6 +635,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     disconnect.add_argument("kind", choices=kinds, help="the connection to remove")
     disconnect.set_defaults(handler=run_disconnect)
+
+    evaluate = commands.add_parser(
+        "eval", help="measure detection on scenarios with known answers, using the connected model"
+    )
+    evaluate.add_argument("--scenario", help="one built-in scenario (default: all of them)")
+    evaluate.set_defaults(handler=run_eval)
 
     hello = commands.add_parser("hello", help="send yourself a test message in Slack")
     hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your Slack member ID")

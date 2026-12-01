@@ -23,6 +23,7 @@ The last line turns on the hooks that scan each commit and push. This repository
 | `uv run mypy` | Type-checks in strict mode. |
 | `uv run hygienebot demo` | Runs the bot on the built-in sample team. |
 | `uv run hygienebot demo --check` | Boots the demo, checks every connection and exits. |
+| `uv run hygienebot eval` | Measures detection on the built-in scenarios with the connected model. |
 | `docker compose up --build` | Builds the image and runs the demo in a container. |
 | `uv run hygienebot slack manifest` | Prints the link and the manifest that create the Slack app. |
 | `uv run hygienebot gpu run -- COMMAND` | Runs a command that loads a local model, with the graphics card to itself. See [GPU guard](gpu-guard.md). |
@@ -43,6 +44,7 @@ src/hygienebot/
   ports.py         the chat, tracker and model interfaces
   fakes/           in-memory stand-ins for the three ports
   scenarios/       scenario format, loader and built-in scenarios
+  detection/       finding gaps between what was said and the tracker, and scoring the result
   gpuguard/        gives a local-model run the graphics card to itself
   services/        the one write path
   web/             server-rendered pages

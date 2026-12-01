@@ -4,7 +4,12 @@ What changed, newest first. Dates are in UTC.
 
 ## Unreleased
 
-Nothing yet.
+Milestone M1 (standup drift), in progress.
+
+### Added
+
+- Status-drift detection: the model reads one person's standup update next to their tickets, and code checks every answer before it counts. Nothing is sent or applied yet.
+- `hygienebot eval` measures detection on scenarios with known answers, using the connected model.
 
 ## 0.1.0, 2026-12-01
 
