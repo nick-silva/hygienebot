@@ -21,6 +21,7 @@ from hygienebot.datahome.paths import DataHome
 from hygienebot.datahome.secrets import SecretStore, load_or_create_key
 from hygienebot.services.connections import ConnectionService
 from hygienebot.services.messages import MessageService
+from hygienebot.services.proposals import ProposalService
 
 if TYPE_CHECKING:
     from hygienebot.demo import DemoState
@@ -38,6 +39,7 @@ class Runtime:
     registry: ConnectorRegistry
     connections: ConnectionService
     messages: MessageService
+    proposals: ProposalService
     migration: MigrationResult
     connectors: dict[str, Connector] = field(default_factory=dict)
     demo: DemoState | None = None
@@ -77,6 +79,7 @@ def open_runtime(
         connections = ConnectionService(sessions, registry, live.get, clock)
         connections.ensure_rows()
         messages = MessageService(sessions, clock)
+        proposals = ProposalService(sessions, clock)
         if connectors is None:
             saved = Saved(settings=connections.settings, secret=secrets.get)
             live.update(build_connectors(registry, os.environ if env is None else env, saved))
@@ -95,6 +98,7 @@ def open_runtime(
         registry=registry,
         connections=connections,
         messages=messages,
+        proposals=proposals,
         migration=migration,
         connectors=live,
     )

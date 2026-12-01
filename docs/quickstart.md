@@ -26,7 +26,7 @@ The bot prints a short report and starts a web page on your own machine. The ver
 Hygiene Bot 0.1.0 (demo mode)
 Python 3.14.0 on linux
 Data directory: /tmp/hygienebot-demo-k3v9x2ab (temporary, removed on exit)
-Database schema: 0001 (current)
+Database schema: 0002 (current)
 Secret key: new key file
 
 Connections

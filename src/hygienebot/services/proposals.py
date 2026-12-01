@@ -1,0 +1,182 @@
+"""Proposals: recorded once, moved through their states, never repeated."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from enum import StrEnum
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from hygienebot.clock import Clock
+from hygienebot.datahome.db import transaction
+from hygienebot.datahome.models import EventRow, ProposalRow
+from hygienebot.detection.drift import Proposal
+
+
+class ProposalState(StrEnum):
+    PENDING = "pending"
+    """Found, and not yet shown to anyone."""
+    SENT = "sent"
+    ACCEPTED = "accepted"
+    """The person said yes. The change is not in the tracker yet."""
+    APPLIED = "applied"
+    """The tracker confirmed the change."""
+    REJECTED = "rejected"
+    RESOLVED = "resolved"
+    """The gap closed by itself before anyone had to act."""
+    FAILED = "failed"
+
+
+# Where each state may go next. Anything else is a bug, and is refused.
+NEXT: dict[ProposalState, frozenset[ProposalState]] = {
+    ProposalState.PENDING: frozenset({ProposalState.SENT, ProposalState.RESOLVED}),
+    ProposalState.SENT: frozenset(
+        {ProposalState.ACCEPTED, ProposalState.REJECTED, ProposalState.RESOLVED}
+    ),
+    ProposalState.ACCEPTED: frozenset(
+        {ProposalState.APPLIED, ProposalState.FAILED, ProposalState.RESOLVED}
+    ),
+    ProposalState.FAILED: frozenset({ProposalState.APPLIED, ProposalState.RESOLVED}),
+    ProposalState.APPLIED: frozenset(),
+    ProposalState.REJECTED: frozenset(),
+    ProposalState.RESOLVED: frozenset(),
+}
+
+
+class ProposalError(Exception):
+    """A proposal was asked to do something its state does not allow."""
+
+
+@dataclass(frozen=True)
+class StoredProposal:
+    id: int
+    proposal: Proposal
+    state: ProposalState
+    note: str | None
+    message_ts: str | None
+
+
+def fingerprint(proposal: Proposal) -> str:
+    """The same ticket, gap and suggested change always give the same value."""
+    parts = (proposal.issue, proposal.gap, proposal.field, proposal.to_value)
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+
+def _stored(row: ProposalRow) -> StoredProposal:
+    return StoredProposal(
+        id=row.id,
+        proposal=Proposal(
+            issue=row.issue,
+            gap=row.gap,
+            to=row.recipient,
+            field=row.field,
+            from_value=row.from_value,
+            to_value=row.to_value,
+            evidence=row.evidence,
+            confidence=row.confidence,
+        ),
+        state=ProposalState(row.state),
+        note=row.note,
+        message_ts=row.message_ts,
+    )
+
+
+class ProposalService:
+    def __init__(self, sessions: sessionmaker[Session], clock: Clock) -> None:
+        self._sessions = sessions
+        self._clock = clock
+
+    def record(self, proposal: Proposal, *, actor: str = "detector") -> StoredProposal | None:
+        """Store a new proposal. None means this one was raised before, whatever became of it.
+
+        That includes a proposal the person rejected: nobody is asked the same
+        thing twice.
+        """
+        mark = fingerprint(proposal)
+        now = self._clock.now()
+        with transaction(self._sessions) as session:
+            existing = session.scalars(
+                select(ProposalRow).where(ProposalRow.fingerprint == mark)
+            ).first()
+            if existing is not None:
+                return None
+            row = ProposalRow(
+                fingerprint=mark,
+                issue=proposal.issue,
+                gap=proposal.gap,
+                recipient=proposal.to,
+                field=proposal.field,
+                from_value=proposal.from_value,
+                to_value=proposal.to_value,
+                evidence=proposal.evidence,
+                confidence=proposal.confidence,
+                state=ProposalState.PENDING.value,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            session.flush()
+            session.add(
+                EventRow(
+                    at=now,
+                    actor=actor,
+                    kind="proposal.found",
+                    subject=proposal.issue,
+                    data={"proposal": row.id, "gap": proposal.gap, "to": proposal.to},
+                )
+            )
+            return _stored(row)
+
+    def get(self, proposal_id: int) -> StoredProposal:
+        with self._sessions() as session:
+            row = session.get(ProposalRow, proposal_id)
+            if row is None:
+                raise ProposalError(f"There is no proposal {proposal_id}.")
+            return _stored(row)
+
+    def in_state(self, state: ProposalState) -> list[StoredProposal]:
+        with self._sessions() as session:
+            rows = session.scalars(
+                select(ProposalRow).where(ProposalRow.state == state.value).order_by(ProposalRow.id)
+            )
+            return [_stored(row) for row in rows]
+
+    def move(
+        self,
+        proposal_id: int,
+        to: ProposalState,
+        *,
+        actor: str,
+        note: str | None = None,
+        message_ts: str | None = None,
+    ) -> StoredProposal:
+        """Move a proposal to its next state and record who did it."""
+        now = self._clock.now()
+        with transaction(self._sessions) as session:
+            row = session.get(ProposalRow, proposal_id)
+            if row is None:
+                raise ProposalError(f"There is no proposal {proposal_id}.")
+            current = ProposalState(row.state)
+            if to not in NEXT[current]:
+                raise ProposalError(
+                    f"Proposal {proposal_id} is {current.value} and cannot become {to.value}."
+                )
+            row.state = to.value
+            row.updated_at = now
+            if note is not None:
+                row.note = note
+            if message_ts is not None:
+                row.message_ts = message_ts
+            session.add(
+                EventRow(
+                    at=now,
+                    actor=actor,
+                    kind=f"proposal.{to.value}",
+                    subject=row.issue,
+                    data={"proposal": row.id, "from": current.value},
+                )
+            )
+            session.flush()
+            return _stored(row)

@@ -56,6 +56,7 @@ One SQLite file in write-ahead-logging mode, through SQLAlchemy, with Alembic mi
 | `connections` | Each connection's settings and the result of its last health check |
 | `secrets` | Encrypted tokens and keys |
 | `events` | Append-only history |
+| `proposals` | Each change put to a person, and what became of it |
 
 Datetimes are stored in UTC and always come back timezone-aware. A naive datetime is refused.
 

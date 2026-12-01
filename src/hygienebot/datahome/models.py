@@ -90,3 +90,27 @@ class EventRow(Base):
     kind: Mapped[str] = mapped_column(String(64), nullable=False)
     subject: Mapped[str | None] = mapped_column(String(120), nullable=True)
     data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+class ProposalRow(Base):
+    """One change put to one person, from the moment it is found to its outcome."""
+
+    __tablename__ = "proposals"
+    __table_args__ = (Index("ix_proposals_state", "state"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Ticket, kind of gap and suggested change. The same one is never asked twice.
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    issue: Mapped[str] = mapped_column(String(32), nullable=False)
+    gap: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(120), nullable=False)
+    field: Mapped[str] = mapped_column(String(64), nullable=False)
+    from_value: Mapped[str] = mapped_column(String(120), nullable=False)
+    to_value: Mapped[str] = mapped_column(String(120), nullable=False)
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    confidence: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message_ts: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)

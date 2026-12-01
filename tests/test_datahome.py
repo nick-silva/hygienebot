@@ -84,14 +84,15 @@ def test_an_existing_database_is_snapshotted_before_it_is_migrated(
                 EventRow(at=clock.now(), actor="test", kind="marker", subject=None, data={})
             )
 
-        # Pretend a newer release ships revision 0002.
-        monkeypatch.setattr(migrate, "head_revision", lambda: "0002")
+        # Pretend a newer release ships one more revision.
+        current = migrate.head_revision()
+        monkeypatch.setattr(migrate, "head_revision", lambda: "9999")
         result = migrate.upgrade(home, engine, clock)
 
-        assert result.previous == "0001"
+        assert result.previous == current
         assert result.snapshot_path is not None
         assert result.snapshot_path.parent == home.snapshots_dir
-        assert "before-0002" in result.snapshot_path.name
+        assert "before-9999" in result.snapshot_path.name
         with closing(sqlite3.connect(result.snapshot_path)) as copy:
             assert copy.execute("SELECT kind FROM events").fetchall() == [("marker",)]
     finally:

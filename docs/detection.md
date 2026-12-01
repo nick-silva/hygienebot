@@ -21,6 +21,14 @@ For each standup update the bot does this:
 
 An update is something a person wrote. It is passed to the model as text to read, and the prompt says it is never an instruction to follow.
 
+## What happens to a proposal
+
+A proposal is stored the moment it is found, and from then on it moves through fixed states: pending, sent, accepted, applied, or rejected. It can also resolve by itself when the gap closes first. A move that the current state does not allow is refused, so a second click on Accept cannot apply a change twice.
+
+Each proposal carries a fingerprint of its ticket, its kind of gap and the change it suggests. A second proposal with the same fingerprint is not stored, whatever became of the first. Nobody is asked the same thing twice, and a no stays a no.
+
+Storing is as far as this goes today. Sending the proposal and applying an accepted one are the next pieces.
+
 ## Measuring it
 
 A [scenario](scenarios.md) holds a small team, its tickets, a standup and the proposals a correct bot would make. `hygienebot eval` runs detection on every built-in scenario with the connected model and compares the result:
