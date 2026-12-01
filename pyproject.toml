@@ -1,0 +1,76 @@
+[project]
+name = "hygienebot"
+version = "0.0.1"
+description = "Self-hosted Slack bot that keeps Jira in step with what the team says: it finds the drift, drafts the fix and asks the owner."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Nick Silva" }]
+keywords = ["slack", "jira", "project-management", "standup", "bot"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Office/Business :: Groupware",
+]
+dependencies = [
+  "alembic>=1.14",
+  "cryptography>=44",
+  "fastapi>=0.115",
+  "jinja2>=3.1.4",
+  "pydantic>=2.10",
+  "pyyaml>=6.0.2",
+  "sqlalchemy>=2.0.36",
+  "uvicorn>=0.32",
+]
+
+[project.scripts]
+hygienebot = "hygienebot.cli:main"
+
+[dependency-groups]
+dev = [
+  "httpx2>=2.0",
+  "mypy>=1.13",
+  "pytest>=8.3",
+  "ruff>=0.8",
+  "types-pyyaml>=6.0.12",
+]
+
+[tool.uv]
+# Supply-chain cooldown: never resolve to a release younger than a week.
+# Compromised packages are usually caught and pulled within days.
+exclude-newer = "7 days"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hygienebot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "S", "DTZ", "PT", "C4", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108"]
+"scripts/**" = ["T20"]
+"src/hygienebot/cli.py" = ["T20"]
+"src/hygienebot/migrations/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests", "scripts"]
+plugins = ["pydantic.mypy"]
