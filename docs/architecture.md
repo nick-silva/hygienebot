@@ -83,4 +83,4 @@ A local model and another GPU workload cannot share one graphics card. The guard
 
 ## What comes next
 
-The remaining M0 work adds a thin Jira Cloud client, hosted model providers, the setup wizard and a container image. The [roadmap](roadmap.md) lists every work package.
+The remaining M0 work is the first run of the Jira client against a real site, and a container image. The setup wizard in the browser moved to milestone M2. The [roadmap](roadmap.md) lists every work package.

@@ -24,6 +24,8 @@ Milestone M0 (skeleton), first part.
 - A connector for a local model through Ollama. Setting `HYGIENEBOT_LLM_MODEL` connects it, and `hygienebot doctor` checks it with one call that must come back in a fixed structure, then reports how long the model took and how much of it is on the GPU.
 - Connection settings can come from environment variables named `HYGIENEBOT_<CONNECTION>_<SETTING>`, until the setup wizard exists.
 - On a machine with a GPU guard file, a local model is called only inside `hygienebot gpu run`.
+- The Jira Cloud connection: a small read-only client that signs in with an API token, lists projects, reads and searches issues, and reads the statuses an issue may move to. Not yet run against a real site.
+- Anthropic, through its own SDK, and Google, through its OpenAI-style endpoint, as model providers. Neither has been run against the real API.
 - Models with an API key: OpenAI, and any endpoint that speaks the OpenAI-style interface. The bot asks for strict structured output with a JSON schema. Checked live against a local server that speaks the interface, not yet against a paid hosted API.
 - The Slack connection. `hygienebot slack manifest` prints the link and the manifest that create the Slack app. `hygienebot doctor` checks the bot token and the app's permissions, then opens a Socket Mode connection and waits for Slack's greeting. `hygienebot hello --to MEMBER_ID` sends a test message. The checks have been run against a real workspace.
 - `hygienebot connect KIND` sets a connection up from the terminal. It hides each secret as it is pasted, saves it encrypted in the data directory, and runs the check. `hygienebot disconnect KIND` removes what was saved. A value from the environment wins over a saved one.

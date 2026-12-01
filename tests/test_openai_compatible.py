@@ -284,7 +284,7 @@ async def test_what_is_missing_is_named() -> None:
     cases = [
         (llm_env(provider="openai", model=MODEL), "needs an API key", "HYGIENEBOT_LLM_API_KEY"),
         (llm_env(provider="openai_compatible", model=MODEL), "needs its address", "BASE_URL"),
-        (llm_env(provider="google", model=MODEL), "is not built yet", "openai_compatible"),
+        (llm_env(provider="google", model=MODEL), "Google needs an API key", "API_KEY"),
     ]
     for env, summary, fix in cases:
         connector = connectors_from_env(default_registry(), env)["llm"]

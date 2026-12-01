@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
   "alembic>=1.14",
+  "anthropic>=0.80",
   "cryptography>=44",
   "fastapi>=0.115",
   "httpx2>=2.0",

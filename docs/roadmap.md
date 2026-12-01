@@ -21,10 +21,10 @@ The bot starts, connects to all three services and says hello.
 - [x] Documentation: quick start, reference pages and the published product requirements
 - [ ] Container: one Docker image, one data volume, a Compose file
 - [ ] Slack connector: manifest generator, Socket Mode connection, test DM
-- [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata
+- [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata. Built, and waiting for its first run against a real site
 - [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
-- [ ] Model connector, hosted: API-key providers, each with a schema test call. OpenAI and OpenAI-compatible endpoints are in; Anthropic and Google are still to come
-- [ ] Setup wizard: first-run setup code, the three connection steps, sign-in by Slack link
+- [x] Model connector, hosted: Anthropic, OpenAI, Google and any OpenAI-compatible endpoint, each with a schema test call. None has been run against a paid API yet
+- [x] Setup from the terminal: `hygienebot connect` for each connection, with secrets hidden and stored encrypted
 - [x] GPU guard: a local-model run stops the listed containers that share the GPU, refuses while one is busy, then unloads the model and starts them again
 
 **Maintainer's part**
@@ -77,6 +77,7 @@ The bot checks the team's own rules and stays out of the way.
 - [ ] Drafted values for missing fields
 - [ ] Remaining drift types: blocker, date or scope slip, ownership change, untracked work
 - [ ] Edit modal, and mute scopes, durations and reasons
+- [ ] Setup wizard in the browser: first-run setup code, the three connection steps, sign-in by Slack link. Moved here from M0 (decision D-025)
 - [ ] Digest that updates in place, Accept all, working hours, daily cap, team pause
 - [ ] App Home tab, flagged-message shortcut, self-report by DM
 - [ ] Simulator v2: rule-violation scenarios, time control, and a scorecard by rule

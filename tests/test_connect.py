@@ -200,15 +200,6 @@ def test_connect_says_when_the_environment_will_override_it(
     assert "take\nprecedence over what was just saved" in capsys.readouterr().out
 
 
-def test_connect_refuses_a_connection_that_is_not_built(
-    data_dir: Path, terminal: Terminal, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert cli.main(["connect", "jira"]) == 1
-    assert "cannot be connected yet" in capsys.readouterr().out
-    assert terminal.asked == []
-    assert not data_dir.exists()
-
-
 def test_disconnect_removes_the_settings_and_the_secrets(
     data_dir: Path,
     terminal: Terminal,

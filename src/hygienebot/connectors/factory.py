@@ -16,12 +16,14 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ValidationError
 
 from hygienebot.config import ENV_PREFIX, ConfigError
+from hygienebot.connectors.anthropic_model import AnthropicModel
 from hygienebot.connectors.base import Connector, ConnectorSpec, Health
+from hygienebot.connectors.jira import JiraTracker
 from hygienebot.connectors.ollama import DEFAULT_BASE_URL, Gate, OllamaModel
 from hygienebot.connectors.openai_compatible import OPENAI_BASE_URL, OpenAICompatibleModel
 from hygienebot.connectors.registry import ConnectorRegistry
 from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
-from hygienebot.connectors.specs import SLACK_SPEC, LlmConfig
+from hygienebot.connectors.specs import SLACK_SPEC, JiraConfig, LlmConfig
 from hygienebot.datahome.secrets import SecretKeyError
 from hygienebot.gpuguard import GpuBusyError, GpuGuard, guard_file_path, load_guard_config
 from hygienebot.ports import PortError
@@ -116,6 +118,8 @@ def local_model_gate(address: str, env: Env) -> Gate | None:
 
 
 GUARD_FILE_FIX = "Correct the GPU guard file. See docs/gpu-guard.md."
+GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+HOSTED = {"openai": ("OpenAI", OPENAI_BASE_URL), "google": ("Google", GOOGLE_BASE_URL)}
 
 
 def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
@@ -123,13 +127,16 @@ def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
     key = secrets.get("api_key")
     if config.provider == "ollama":
         address = config.base_url or DEFAULT_BASE_URL
-    elif config.provider == "openai":
-        address = config.base_url or OPENAI_BASE_URL
+    elif config.provider in HOSTED or config.provider == "anthropic":
+        name = HOSTED[config.provider][0] if config.provider in HOSTED else "Anthropic"
         if not key:
             return Misconfigured(
-                "OpenAI needs an API key.",
+                f"{name} needs an API key.",
                 f"Run `hygienebot connect llm`, or set {env_name('llm', 'api_key')}.",
             )
+        if config.provider == "anthropic":
+            return AnthropicModel(config.model, api_key=key, base_url=config.base_url)
+        address = config.base_url or HOSTED[config.provider][1]
     elif config.provider == "openai_compatible":
         if not config.base_url:
             return Misconfigured(
@@ -138,12 +145,6 @@ def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
                 f"The address usually ends in /v1.",
             )
         address = config.base_url
-    else:
-        return Misconfigured(
-            f"The provider {config.provider} is not built yet. Today the bot can use a local "
-            f"model through Ollama, OpenAI, or any OpenAI-compatible endpoint.",
-            f"Set {env_name('llm', 'provider')} to ollama, openai or openai_compatible.",
-        )
 
     try:
         gate = local_model_gate(address, env)
@@ -152,7 +153,7 @@ def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
         return Misconfigured(str(error), GUARD_FILE_FIX)
     if config.provider == "ollama":
         return OllamaModel(config.model, base_url=address, gate=gate)
-    provider = "OpenAI" if config.provider == "openai" else "an OpenAI-compatible endpoint"
+    provider = HOSTED.get(config.provider, ("an OpenAI-compatible endpoint", ""))[0]
     return OpenAICompatibleModel(
         config.model, base_url=address, api_key=key, provider=provider, gate=gate
     )
@@ -173,7 +174,18 @@ def build_slack(_config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
     return SlackChat(secrets["bot_token"], secrets["app_token"])
 
 
+def build_jira(config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
+    assert isinstance(config, JiraConfig)  # noqa: S101 - the registry pairs kind and settings
+    return JiraTracker(
+        config.site_url,
+        config.email,
+        secrets["api_token"],
+        through_gateway=config.auth == "service_account",
+    )
+
+
 BUILDERS: dict[str, Callable[[Any, Secrets, Env], Connector]] = {
+    "jira": build_jira,
     "llm": build_model,
     "slack": build_slack,
 }

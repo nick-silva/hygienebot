@@ -27,6 +27,15 @@ class JiraConfig(BaseModel):
         title="Account email",
         description="The account that owns the API token. A dedicated bot account is best.",
     )
+
+    @field_validator("site_url")
+    @classmethod
+    def _secure_address(cls, value: str) -> str:
+        parts = urlsplit(value.strip())
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+            raise ValueError("must be an https address such as https://your-team.atlassian.net")
+        return f"https://{parts.netloc}"
+
     auth: Literal["api_token", "service_account"] = Field(
         default="api_token",
         title="Sign-in method",

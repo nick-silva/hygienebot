@@ -4,9 +4,9 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 
 | Connection | Today |
 | --- | --- |
-| Language model | A local model through [Ollama](https://ollama.com), OpenAI with an API key, or any endpoint that speaks the OpenAI-style interface. Anthropic and Google are not built yet. |
+| Language model | A local model through [Ollama](https://ollama.com), or Anthropic, OpenAI, Google or any OpenAI-compatible endpoint with an API key. Only the local route has been run for real. |
 | Slack | Both tokens, the permissions check and a Socket Mode connection, all run against a real workspace. The automated tests use a stand-in for Slack's Web API. |
-| Jira Cloud | Not built yet. Demo mode uses a stand-in. |
+| Jira Cloud | Built, with an API token on a bot account. It has not been run against a real site yet, so expect rough edges. |
 
 The [roadmap](roadmap.md) shows the order.
 
@@ -48,7 +48,7 @@ A model that works reports like this:
   [OK]      Language model (required): llama3.2 on Ollama returned valid structured output. It took 11 seconds, 6 of them loading the model. The model is entirely on the GPU.
 ```
 
-`doctor` still ends with "at least one required connection needs attention" and exit code 1, because Slack and Jira cannot be connected yet.
+`doctor` still ends with "at least one required connection needs attention" and exit code 1, until Slack and Jira are connected too.
 
 The first run creates the bot's data directory. See [Security and keys](security.md) for where that is and what it holds.
 
@@ -74,18 +74,20 @@ The connector uses Ollama's own interface and passes the required structure as a
 
 ## A model with an API key
 
-Two more providers use the OpenAI-style chat completions interface.
+Four providers take an API key. Anthropic is called through its own SDK, and the others through the OpenAI-style chat completions interface.
 
 | Provider | What it needs |
 | --- | --- |
+| `anthropic` | A model name and an API key |
 | `openai` | A model name and an API key |
+| `google` | A model name and a Gemini API key |
 | `openai_compatible` | A model name and the endpoint's address, which usually ends in `/v1`. A key only if the endpoint wants one |
 
 `uv run hygienebot connect llm` asks for each of these and hides the key. From the environment, the settings are `HYGIENEBOT_LLM_PROVIDER`, `HYGIENEBOT_LLM_MODEL` and `HYGIENEBOT_LLM_BASE_URL`, and the key is `HYGIENEBOT_LLM_API_KEY`.
 
 The check is the same one call that must come back in a fixed structure. The bot asks for strict structured output with a JSON schema, and treats an endpoint that cannot do that as unusable.
 
-**How far this has been tried.** The adapter was checked live against a local server that speaks the interface, and against scripted replies in the provider's documented shape. It has not been run against a paid hosted API. Calling one costs money and sends the text of the request to that provider.
+**How far this has been tried.** The OpenAI-style adapter was checked live against a local server that speaks the interface. Everything else here has only met scripted replies in each provider's documented shape. No adapter has been run against a paid hosted API. Calling one costs money and sends the text of the request to that provider.
 
 An endpoint on this machine is a local model as far as the graphics card is concerned, so the GPU guard applies to it too.
 
@@ -189,6 +191,19 @@ The message arrives under **Apps** in Slack, from the bot.
 ### What the Slack connection does not do yet
 
 The bot does not yet keep a Socket Mode connection open, read any channel or respond to anything. Those arrive with standup capture in milestone M1. Today it can prove the connection and send a message.
+
+## Jira Cloud
+
+Use a dedicated account for the bot, so its changes are easy to tell apart, and give that account access only to the team's projects.
+
+1. Sign in to Atlassian as the bot account and create an API token under Security, API tokens. A token lasts at most 365 days.
+2. Run `uv run hygienebot connect jira`. It asks for the site address, the account's email and the token, and hides the token as you paste it.
+
+From the environment, the settings are `HYGIENEBOT_JIRA_SITE_URL`, `HYGIENEBOT_JIRA_EMAIL` and `HYGIENEBOT_JIRA_AUTH`, and the token is `HYGIENEBOT_JIRA_API_TOKEN`.
+
+The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. Today the client only reads: who the bot is, projects, issues, a bounded search and the statuses an issue may move to. Writing arrives with milestone M1.
+
+A scoped token, which a service account always has, must call Atlassian's gateway instead of the site. Choose `service_account` as the sign-in method and the client finds the right address itself.
 
 ## What is sent to the model
 

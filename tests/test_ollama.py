@@ -347,8 +347,8 @@ async def test_settings_that_cannot_work_say_why() -> None:
         (llm_env(provider="ollama"), "model: Field required", "HYGIENEBOT_LLM_PROVIDER"),
         (llm_env(provider="carrier-pigeon", model=MODEL), "provider:", "HYGIENEBOT_LLM_MODEL"),
         (llm_env(model=MODEL, base_url="ftp://127.0.0.1"), "http or https", "BASE_URL"),
-        (llm_env(provider="anthropic", model="some-model"), "is not built yet", "ollama"),
-        ({env_name("jira", "email"): "bot@example.com"}, "cannot be connected yet", "roadmap"),
+        (llm_env(provider="anthropic", model="some-model"), "needs an API key", "API_KEY"),
+        ({env_name("jira", "email"): "bot@example.com"}, "site_url: Field required", "SITE_URL"),
     ]
     for env, summary, fix in cases:
         (connector,) = connectors_from_env(default_registry(), env).values()

@@ -147,3 +147,9 @@ D-020 later changed how the GPU is freed: by stopping the listed containers inst
 *2026-11-30.* This replaces the plan to use Pydantic AI. Each provider gets a small adapter behind the same model port. One adapter covers OpenAI and every endpoint that speaks the OpenAI-style interface. Anthropic will use its own SDK when that adapter is written.
 
 **Why.** The bot makes one kind of call: a prompt in, an answer held to a JSON schema out. It runs no agent loop and calls no tools, which is most of what a framework is for. An adapter for that one call is small, shows exactly what is sent, and adds no dependency for the OpenAI-style interface. The cost is owning each provider's quirks, such as a model that refuses a temperature setting.
+
+## D-025 The browser setup wizard waits until after M1
+
+*2026-12-01.* Setup in milestone M0 is `hygienebot connect` in a terminal. The wizard in the browser, with its setup code and sign-in by Slack link, moves to milestone M2.
+
+**Why.** The terminal steps already take a clean machine to a test message, which is what M0 has to prove. The first real proposal, in M1, is the riskiest and most distinctive part of the project, so it comes before a second way to do setup.
