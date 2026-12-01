@@ -1,13 +1,15 @@
 """Turning settings into live connectors.
 
-Until the setup wizard exists, a connection's settings and secrets come from
-environment variables named HYGIENEBOT_<KIND>_<NAME>. The wizard will store
-the same things in the database, with the secrets encrypted.
+A connection's settings and secrets come from two places: what
+`hygienebot connect` saved in the data directory, and environment variables
+named HYGIENEBOT_<KIND>_<NAME>. The environment wins, so a deployment can
+supply everything without a setup step.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,12 +21,21 @@ from hygienebot.connectors.ollama import DEFAULT_BASE_URL, Gate, OllamaModel
 from hygienebot.connectors.registry import ConnectorRegistry
 from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
 from hygienebot.connectors.specs import SLACK_SPEC, LlmConfig
+from hygienebot.datahome.secrets import SecretKeyError
 from hygienebot.gpuguard import GpuBusyError, GpuGuard, guard_file_path, load_guard_config
 from hygienebot.ports import PortError
 from hygienebot.redaction import REDACTOR
 
 Env = Mapping[str, str]
 Secrets = Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Saved:
+    """What `hygienebot connect` stored: settings by kind, and a way to read one secret."""
+
+    settings: Callable[[str], Mapping[str, Any]]
+    secret: Callable[[str], str | None]
 
 
 def env_name(kind: str, setting: str) -> str:
@@ -149,36 +160,61 @@ def _problems(error: ValidationError) -> str:
     )
 
 
-def connectors_from_env(registry: ConnectorRegistry, env: Env) -> dict[str, Connector]:
-    """Build a connector for every kind the environment has settings or secrets for."""
+def build_one(spec: ConnectorSpec, raw: Mapping[str, Any], secrets: Secrets, env: Env) -> Connector:
+    """Build one connector, or a stand-in that says why it cannot be built."""
+    builder = BUILDERS.get(spec.kind)
+    if builder is None:
+        return Misconfigured(
+            f"{spec.title} cannot be connected yet. That part of the bot is not built.",
+            "The roadmap in docs/roadmap.md shows when it arrives.",
+        )
+    try:
+        config = spec.config_model.model_validate(dict(raw))
+    except ValidationError as error:
+        names = ", ".join(
+            env_name(spec.kind, setting) for setting in spec.config_model.model_fields
+        )
+        return Misconfigured(
+            f"The {spec.title} settings are not valid. {_problems(error)}.",
+            f"Run `hygienebot connect {spec.kind}`, or correct the environment "
+            f"variables ({names}).",
+        )
+    absent = [field for field in spec.secret_fields if field.required and field.name not in secrets]
+    if absent:
+        return Misconfigured(
+            f"{spec.title} is missing its {absent[0].label.lower()}.",
+            f"Run `hygienebot connect {spec.kind}`, or set "
+            f"{absent[0].env_var(spec.kind)}. {absent[0].help}",
+        )
+    return builder(config, secrets, env)
+
+
+def build_connectors(
+    registry: ConnectorRegistry, env: Env, saved: Saved | None = None
+) -> dict[str, Connector]:
+    """Build a connector for every kind that has settings or secrets from anywhere."""
     live: dict[str, Connector] = {}
     for spec in registry.specs():
-        raw = settings_from_env(spec, env)
-        secrets = secrets_from_env(spec, env)
-        if not raw and not secrets:
-            continue
-        builder = BUILDERS.get(spec.kind)
-        if builder is None:
-            live[spec.kind] = Misconfigured(
-                f"{spec.title} cannot be connected yet. That part of the bot is not built.",
-                "The roadmap in docs/roadmap.md shows when it arrives.",
-            )
-            continue
-        try:
-            config = spec.config_model.model_validate(raw)
-        except ValidationError as error:
-            names = ", ".join(env_name(spec.kind, setting) for setting in raw)
-            live[spec.kind] = Misconfigured(
-                f"The {spec.title} settings are not valid. {_problems(error)}.",
-                f"Correct the settings ({names}), or add the one that is missing.",
-            )
-            continue
-        absent = [f for f in spec.secret_fields if f.required and f.name not in secrets]
-        if absent:
-            live[spec.kind] = Misconfigured(
-                f"{spec.title} is missing its {absent[0].label.lower()}.",
-                f"Set {absent[0].env_var(spec.kind)}. {absent[0].help}",
-            )
-            continue
-        live[spec.kind] = builder(config, secrets, env)
+        raw: dict[str, Any] = dict(saved.settings(spec.kind)) if saved is not None else {}
+        secrets: dict[str, str] = {}
+        if saved is not None:
+            try:
+                for field in spec.secret_fields:
+                    value = saved.secret(field.store_name(spec.kind))
+                    if value:
+                        secrets[field.name] = value
+            except SecretKeyError as error:
+                live[spec.kind] = Misconfigured(
+                    str(error), f"Run `hygienebot connect {spec.kind}` to enter it again."
+                )
+                continue
+        raw.update(settings_from_env(spec, env))
+        secrets.update(secrets_from_env(spec, env))
+        if raw or secrets:
+            live[spec.kind] = build_one(spec, raw, secrets, env)
     return live
+
+
+def connectors_from_env(registry: ConnectorRegistry, env: Env) -> dict[str, Connector]:
+    """Build connectors from the environment alone."""
+    return build_connectors(registry, env)

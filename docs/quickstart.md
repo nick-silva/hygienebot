@@ -72,6 +72,7 @@ The bot does not produce the expected answers yet. Detection arrives in mileston
 | `uv run hygienebot demo --port 9000` | Uses another port. |
 | `uv run hygienebot doctor` | Checks a real install: data directory, database schema, secret key and each connection. If the data directory exists but is empty, this sets it up. |
 | `uv run hygienebot doctor --demo` | The same report for the built-in demo. |
+| `uv run hygienebot connect slack` | Sets up a connection from the terminal, hiding each secret as you paste it. `connect llm` does the same for a local model. See [Connections](connections.md). |
 | `uv run hygienebot new-key` | Prints a new secret key for the `HYGIENEBOT_SECRET_KEY` environment variable. Its output is a secret. |
 
 The `demo` and `doctor` reports are written to be pasted into a bug report. They show a secret only by its source, never its value, and write a home folder as `~`.

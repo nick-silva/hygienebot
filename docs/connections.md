@@ -10,9 +10,13 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 
 The [roadmap](roadmap.md) shows the order.
 
-## Settings come from the environment, for now
+## Two ways to give the bot a connection
 
-Until the setup wizard exists, a connection's settings and secrets are environment variables named `HYGIENEBOT_<CONNECTION>_<NAME>`. The wizard will store the same things in the bot's database, with the secrets encrypted.
+**From a terminal.** `uv run hygienebot connect slack` (or `connect llm`) asks for what the connection needs and saves it in the bot's data directory. A secret is hidden as you paste it and stored encrypted. The command tries your answers before it saves anything, then runs the check. `uv run hygienebot disconnect slack` removes what was saved.
+
+**From the environment.** Every setting and secret can also be an environment variable named `HYGIENEBOT_<CONNECTION>_<NAME>`. This suits containers and automated setups. A variable wins over a saved value.
+
+A setup wizard in the browser is planned for later in milestone M0. It will save the same things in the same place.
 
 ## A local model
 
@@ -24,7 +28,7 @@ You need Ollama running, and a model pulled into it.
 | `HYGIENEBOT_LLM_BASE_URL` | The address of the model server | `http://127.0.0.1:11434` |
 | `HYGIENEBOT_LLM_PROVIDER` | `ollama`, the only provider built so far | `ollama` |
 
-Then ask the bot to check it. In bash:
+Either run `uv run hygienebot connect llm` and answer its questions, or set the variables and ask the bot to check. In bash:
 
 ```sh
 export HYGIENEBOT_LLM_MODEL=llama3.2
@@ -111,7 +115,13 @@ On the app's pages at api.slack.com:
 
 ### 3. Give the bot the tokens
 
-Set them as environment variables without typing them on a command line, where the shell would save them in its history. Each of these asks for the value and hides what you paste.
+```sh
+uv run hygienebot connect slack
+```
+
+It asks for each token and hides what you paste, so nothing lands in your shell history. The tokens are stored encrypted in the data directory, and the command finishes with the check from step 4.
+
+For a container or an automated setup, use environment variables instead. Do not type a token on a command line, where the shell would save it. Each of these asks for the value and hides it.
 
 In bash:
 

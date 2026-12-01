@@ -1,4 +1,4 @@
-"""Command line: `hygienebot demo`, `doctor`, `hello`, `slack`, `gpu` and `new-key`.
+"""Command line: `hygienebot demo`, `doctor`, `connect`, `hello`, `slack`, `gpu`, `new-key`.
 
 The `demo` and `doctor` reports are written to be pasted into a bug report: they
 pass through the redactor, show a secret only by its source, and write a home
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import os
 import platform
 import re
@@ -22,7 +23,14 @@ from pathlib import Path
 from hygienebot import __version__
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
 from hygienebot.connectors.base import HealthStatus
-from hygienebot.connectors.factory import described_in_env
+from hygienebot.connectors.factory import (
+    BUILDERS,
+    Misconfigured,
+    build_one,
+    described_in_env,
+    secrets_from_env,
+    settings_from_env,
+)
 from hygienebot.connectors.registry import default_registry
 from hygienebot.connectors.slack_manifest import (
     DEFAULT_NAME,
@@ -46,7 +54,7 @@ from hygienebot.gpuguard import (
 )
 from hygienebot.gpuguard.containers import ContainerState
 from hygienebot.ports import PortError
-from hygienebot.redaction import configure_logging, redact
+from hygienebot.redaction import REDACTOR, configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError
 from hygienebot.services.connections import ConnectionView
@@ -160,6 +168,113 @@ def run_doctor(args: argparse.Namespace) -> int:
         return 0 if report(runtime, views, "kept between runs") else 1
     finally:
         runtime.close()
+
+
+def has_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def ask(prompt: str) -> str:
+    return input(prompt)
+
+
+def ask_hidden(prompt: str) -> str:
+    return getpass.getpass(prompt)
+
+
+def show_check(view: ConnectionView) -> None:
+    say(f"{STATUS_MARKS[view.status]} {view.title}: {view.summary}")
+    if view.fix:
+        say(f"          Fix: {view.fix}")
+
+
+def run_connect(args: argparse.Namespace) -> int:
+    spec = default_registry().get(args.kind)
+    if spec.kind not in BUILDERS:
+        say(f"{spec.title} cannot be connected yet. That part of the bot is not built.")
+        say("The roadmap in docs/roadmap.md shows when it arrives.")
+        return 1
+    if not has_terminal():
+        complain(
+            "hygienebot: `connect` needs a terminal, so that what you paste stays hidden. "
+            "To set a connection up without one, use the environment variables in "
+            "docs/connections.md."
+        )
+        return EXIT_USAGE
+
+    say(f"Connect {spec.title}")
+    say(f"This unlocks: {spec.unlocks}")
+    say()
+    settings: dict[str, str] = {}
+    for name, field in spec.config_model.model_fields.items():
+        label = field.title or name
+        default = "" if field.is_required() or field.default is None else str(field.default)
+        say(f"{label}. {field.description or ''}".rstrip())
+        suffix = f" [{default}]" if default else ("" if field.is_required() else " (optional)")
+        answer = ask(f"  {label}{suffix}: ").strip()
+        if answer:
+            settings[name] = answer
+    secrets: dict[str, str] = {}
+    for secret in spec.secret_fields:
+        say(f"{secret.label}. {secret.help}")
+        skip = "" if secret.required else ", Enter to skip"
+        value = ask_hidden(f"  {secret.label} (hidden{skip}): ").strip()
+        if value:
+            REDACTOR.register(value)
+            secrets[secret.name] = value
+    say()
+
+    # Try the answers before anything is stored, so a mistake leaves no trace.
+    candidate = build_one(spec, settings, secrets, {})
+    if isinstance(candidate, Misconfigured):
+        say(f"Nothing was saved. {candidate.summary}")
+        say(f"Fix: {candidate.fix}")
+        return 1
+
+    runtime = open_runtime(Settings.from_env())
+    try:
+        runtime.connections.save_settings(spec.kind, settings, list(secrets), actor="connect")
+        for secret in spec.secret_fields:
+            store_name = secret.store_name(spec.kind)
+            if secret.name in secrets:
+                runtime.secrets.put(store_name, secrets[secret.name])
+            else:
+                runtime.secrets.delete(store_name)
+    finally:
+        runtime.close()
+    say(f"Saved in {display_path(Settings.from_env().data_dir)}. Secrets are stored encrypted.")
+    if settings_from_env(spec, os.environ) or secrets_from_env(spec, os.environ):
+        say("Note: environment variables for this connection are set, and they take")
+        say("precedence over what was just saved.")
+
+    # A fresh start builds the connection from what was saved, as the next run will.
+    runtime = open_runtime(Settings.from_env())
+    try:
+        view = asyncio.run(runtime.connections.check(spec.kind, actor="connect"))
+    finally:
+        runtime.close()
+    show_check(view)
+    return 0 if view.status is HealthStatus.OK else 1
+
+
+def run_disconnect(args: argparse.Namespace) -> int:
+    spec = default_registry().get(args.kind)
+    settings = Settings.from_env()
+    if not settings.data_dir.exists():
+        say("Nothing is stored yet, so there is nothing to remove.")
+        return 0
+    runtime = open_runtime(settings, env={})
+    try:
+        removed = sum(
+            runtime.secrets.delete(secret.store_name(spec.kind)) for secret in spec.secret_fields
+        )
+        runtime.connections.forget(spec.kind, actor="disconnect")
+    finally:
+        runtime.close()
+    say(f"Removed the saved {spec.title} settings and {removed} stored secret(s).")
+    if settings_from_env(spec, os.environ) or secrets_from_env(spec, os.environ):
+        say("Its environment variables are still set, and they still connect it.")
+    return 0
 
 
 def run_slack_manifest(args: argparse.Namespace) -> int:
@@ -456,6 +571,18 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", help="check the install and every connection")
     doctor.add_argument("--demo", action="store_true", help="check the built-in demo instead")
     doctor.set_defaults(handler=run_doctor)
+
+    kinds = [spec.kind for spec in default_registry().specs()]
+    connect = commands.add_parser(
+        "connect", help="set up one connection, asking for its secrets without showing them"
+    )
+    connect.add_argument("kind", choices=kinds, help="the connection to set up")
+    connect.set_defaults(handler=run_connect)
+    disconnect = commands.add_parser(
+        "disconnect", help="remove one connection's saved settings and secrets"
+    )
+    disconnect.add_argument("kind", choices=kinds, help="the connection to remove")
+    disconnect.set_defaults(handler=run_disconnect)
 
     hello = commands.add_parser("hello", help="send yourself a test message in Slack")
     hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your Slack member ID")

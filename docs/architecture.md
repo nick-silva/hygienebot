@@ -69,6 +69,10 @@ Sign-in and roles arrive with the setup wizard. Until then the web shell runs on
 
 The first real connector calls a local model through Ollama's own HTTP interface. Each call passes a JSON schema that the server enforces while the model writes, and the reply is validated again before anything uses it. The connector's health check makes one such call and reports the speed and how much of the model is on the GPU. Until the setup wizard exists, its settings come from environment variables. [Connections](connections.md) has the details.
 
+## Saved connections
+
+A connection's settings live in the `connections` table and its secrets in the `secrets` table, encrypted. `hygienebot connect` writes both through the same service and secret store the setup wizard will use, and the history records the names of what was saved, never a value. At start-up the bot builds each connector from what was saved, with environment variables on top. Settings that cannot work become a failing check that says what to correct, so a bad value never stops the bot from starting.
+
 ## Slack
 
 The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. The connector has been tested against a stand-in for Slack's Web API and not yet against a real workspace. Holding a Socket Mode connection open and reading channels arrive in milestone M1. [Connections](connections.md) has the setup steps.

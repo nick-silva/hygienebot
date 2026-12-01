@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -22,6 +23,7 @@ ConnectorLookup = Callable[[str], Connector | None]
 """Returns the live connector for a kind, or None when it is not set up."""
 
 NOT_CONNECTED = "Not connected yet."
+SAVED_NOT_CHECKED = "Saved, and not checked yet."
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,56 @@ class ConnectionService:
         with self._sessions() as session:
             row = session.scalars(select(ConnectionRow).where(ConnectionRow.kind == kind)).one()
             return self._view(spec, row)
+
+    def settings(self, kind: str) -> dict[str, Any]:
+        """The settings saved for one connection. Secrets are not among them."""
+        self._registry.get(kind)
+        with self._sessions() as session:
+            row = session.scalars(select(ConnectionRow).where(ConnectionRow.kind == kind)).one()
+            return dict(row.config)
+
+    def save_settings(
+        self,
+        kind: str,
+        settings: Mapping[str, Any],
+        secret_names: Sequence[str],
+        *,
+        actor: str,
+    ) -> None:
+        """Save one connection's settings. The history records names, never values."""
+        self._registry.get(kind)
+        now = self._clock.now()
+        with transaction(self._sessions) as session:
+            row = session.scalars(select(ConnectionRow).where(ConnectionRow.kind == kind)).one()
+            row.config = dict(settings)
+            row.status = HealthStatus.NOT_CONFIGURED.value
+            row.summary = SAVED_NOT_CHECKED
+            row.fix = None
+            row.updated_at = now
+            session.add(
+                EventRow(
+                    at=now,
+                    actor=actor,
+                    kind="connection.saved",
+                    subject=kind,
+                    data={"settings": sorted(settings), "secrets": sorted(secret_names)},
+                )
+            )
+
+    def forget(self, kind: str, *, actor: str) -> None:
+        """Remove one connection's saved settings."""
+        self._registry.get(kind)
+        now = self._clock.now()
+        with transaction(self._sessions) as session:
+            row = session.scalars(select(ConnectionRow).where(ConnectionRow.kind == kind)).one()
+            row.config = {}
+            row.status = HealthStatus.NOT_CONFIGURED.value
+            row.summary = NOT_CONNECTED
+            row.fix = None
+            row.updated_at = now
+            session.add(
+                EventRow(at=now, actor=actor, kind="connection.removed", subject=kind, data={})
+            )
 
     async def check(self, kind: str, *, actor: str = "system") -> ConnectionView:
         """Run one health check, record the result, and return the updated row."""

@@ -9,6 +9,7 @@ Every commit, message, test file and document is read by strangers and cannot be
 - Never write a key, token, password or cookie into any file, command, commit message, issue or log excerpt. Not an expired one, and not a fake one: build credential-shaped test strings at run time, as `tests/samples.py` does.
 - Never print, echo or read back a secret value. Do not open the data directory's key file or database. Show a secret only by its source or fingerprint.
 - Never pass a secret on a command line. Use the environment or the bot's own setup flow.
+- A person gives the bot its secrets with `hygienebot connect`, in their own terminal. Never ask for a secret in a chat, and never run `connect` for them with a value you were given.
 - Never commit a real email address, a private workspace or site name, a machine name, or a path inside someone's home folder.
 - Never commit the bot's data directory or anything copied from it.
 - Commit with a GitHub noreply address. The hooks check this.

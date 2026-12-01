@@ -34,7 +34,8 @@ On Windows the data directory relies on its folder's own permissions. The defaul
 
 - **Encrypts it before storage.** The database file holds only ciphertext. A test reads the raw file to prove it.
 - **Keeps it out of logs.** Log lines, warnings and uncaught errors all pass through a redactor. It removes every secret the bot has handled, anything shaped like a known credential, random-looking values assigned to names such as `token` or `key`, email addresses, and the path of the home folder. The HTTP client's own request log is switched off, because it would name the address of every service the bot calls.
-- **Hides it the moment it arrives.** A secret read from the environment is handed to the redactor before anything else happens, so it cannot appear in a later log line, report or error message.
+- **Asks for it without showing it.** `hygienebot connect` reads a secret from the terminal with echo off, and refuses to run where it cannot do that. It tries the answers before storing anything, so a mistake leaves no trace.
+- **Hides it the moment it arrives.** A secret read from the terminal, the environment or the store is handed to the redactor before anything else happens, so it cannot appear in a later log line, report or error message.
 - **Shows it only by source.** `hygienebot doctor` says where the key came from, never what it is. The `demo` and `doctor` reports are written to be pasted into a bug report.
 - **Never sends it to the model.**
 

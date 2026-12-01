@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from hygienebot.clock import Clock, SystemClock
 from hygienebot.config import Settings, check_data_dir
 from hygienebot.connectors.base import Connector
-from hygienebot.connectors.factory import connectors_from_env
+from hygienebot.connectors.factory import Saved, build_connectors
 from hygienebot.connectors.registry import ConnectorRegistry, default_registry
 from hygienebot.datahome.db import create_db_engine, create_session_factory
 from hygienebot.datahome.migrate import MigrationResult, upgrade
@@ -58,15 +58,13 @@ def open_runtime(
     """Create the data home if needed, migrate it, and wire the services together.
 
     Pass `connectors` to supply them directly, as demo mode does with its
-    stand-ins. Otherwise they are built from the environment's settings.
+    stand-ins. Otherwise they are built from what `hygienebot connect` saved,
+    with the environment's settings and secrets on top.
     """
     check_data_dir(settings.data_dir)
     clock = clock or SystemClock()
     registry = registry or default_registry()
-    if connectors is None:
-        live = connectors_from_env(registry, os.environ if env is None else env)
-    else:
-        live = dict(connectors)
+    live: dict[str, Connector] = {} if connectors is None else dict(connectors)
 
     home = DataHome(settings.data_dir)
     home.ensure()
@@ -79,6 +77,9 @@ def open_runtime(
         connections = ConnectionService(sessions, registry, live.get, clock)
         connections.ensure_rows()
         messages = MessageService(sessions, clock)
+        if connectors is None:
+            saved = Saved(settings=connections.settings, secret=secrets.get)
+            live.update(build_connectors(registry, os.environ if env is None else env, saved))
     except BaseException:
         engine.dispose()
         raise
