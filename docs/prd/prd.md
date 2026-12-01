@@ -575,7 +575,7 @@ Every arrow to a service starts inside the container, so nothing needs a public 
 | Web interface | FastAPI serving server-rendered pages, with htmx for interaction | One process and no JavaScript build |
 | Schemas | Pydantic models | One definition validates LLM output, API input and connector forms |
 | Storage | SQLite in WAL mode through SQLAlchemy, with Alembic migrations and FTS5 search | The same code can target Postgres later |
-| LLM | Pydantic AI, with versions pinned | Validated output across hosted and local models |
+| LLM | A small native client for the local model. Pydantic AI, with versions pinned, is the plan for hosted providers | Validated output across hosted and local models, with full control of the local one |
 | Jobs | APScheduler 3 in the bot's process, with state in SQLite | No Redis and no queue service |
 | Tests | pytest, with fakes, recorded HTTP and an evaluation library | Fast, free and repeatable in CI |
 | Packaging | One Docker image and one volume | The whole install is two things |

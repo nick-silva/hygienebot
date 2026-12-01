@@ -37,7 +37,7 @@ src/hygienebot/
   redaction.py     keeps secrets out of logs and output
   datahome/        database, migrations, snapshots, encrypted secrets
   migrations/      Alembic revisions
-  connectors/      connector declarations, registry and health probes
+  connectors/      connector declarations, registry, health probes and the local-model connector
   ports.py         the chat, tracker and model interfaces
   fakes/           in-memory stand-ins for the three ports
   scenarios/       scenario format, loader and built-in scenarios
@@ -82,10 +82,11 @@ Each dependency is a supply-chain risk and a setup cost, so the list is short.
 | SQLAlchemy, Alembic | The SQLite store and its migrations, with a path to Postgres later |
 | cryptography | Encrypting stored tokens |
 | FastAPI, Jinja2, uvicorn | Server-rendered web pages in the bot's own process |
-| Pydantic | One definition validates settings, scenario files and, later, model output |
+| Pydantic | One definition validates settings, scenario files and model output |
+| httpx2 | One HTTP client for the model server and, later, the tracker: separate time limits for connecting and answering, cancellation, and a test transport. It is the maintained successor to httpx, which the web test client used to need |
 | PyYAML | Scenario files that are pleasant to write by hand |
 
-Development adds pytest, ruff, mypy and the HTTP client the web test client needs.
+Development adds pytest, ruff and mypy.
 
 Rules:
 

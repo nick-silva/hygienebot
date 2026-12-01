@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
 from hygienebot.clock import Clock, SystemClock
+from hygienebot.config import ENV_PREFIX
 from hygienebot.gpuguard.containers import (
     ContainerError,
     ContainerRuntime,
@@ -36,9 +37,13 @@ BUSY_SECONDS = 5.0
 LOCK_NAME = "gpu-guard.lock"
 RECORD_NAME = "gpu-guard.stopped.json"
 
-RUN_THROUGH_GUARD = (
-    "Run the command through `hygienebot gpu run -- <command>`, which stops the "
-    "container first and starts it again afterwards."
+# Set for the command that `hygienebot gpu run` starts, and for nothing else.
+GUARDED_RUN_ENV = f"{ENV_PREFIX}GPU_GUARDED_RUN"
+
+RUN_THROUGH_GUARD = "Run the command through `hygienebot gpu run -- <command>`."
+STOP_OR_GUARD = (
+    "Stop the container, or run the command through `hygienebot gpu run -- <command>`, "
+    "which stops it first and starts it again afterwards."
 )
 
 
@@ -200,8 +205,8 @@ class GpuGuard:
     def ensure_free(self) -> None:
         """Raise unless every listed container is certainly not running.
 
-        This stops nothing. It is the check a model client makes before each
-        call, so a container that starts in the middle of a run is noticed.
+        This stops nothing. It runs before each call to a local model, so a
+        container that starts in the middle of a run is noticed.
         """
         for container in self.config.containers:
             info = self._containers.inspect(container.name)
@@ -209,7 +214,7 @@ class GpuGuard:
                 raise GpuBusyError(
                     f"The container {container.name} is running and shares the GPU with "
                     f"the local model.",
-                    RUN_THROUGH_GUARD,
+                    STOP_OR_GUARD,
                 )
             if not info.state.free:
                 raise GpuBusyError(
@@ -217,6 +222,22 @@ class GpuGuard:
                     f"{info.detail}.",
                     "Check Docker, then try again.",
                 )
+
+    def ensure_guarded_run(self, env: Mapping[str, str] | None = None) -> None:
+        """Raise unless this process is inside `hygienebot gpu run` with the GPU free.
+
+        On a machine with a guard file, a local model is called only this way.
+        Every call then sits between a stop and a hand-back, so the model is
+        always unloaded before a container comes back.
+        """
+        env = os.environ if env is None else env
+        if env.get(GUARDED_RUN_ENV) != "1":
+            raise GpuBusyError(
+                "This machine has a GPU guard, and this command is not running inside "
+                "a guarded run.",
+                RUN_THROUGH_GUARD,
+            )
+        self.ensure_free()
 
     def running_names(self) -> list[str] | None:
         return self._containers.running_names()

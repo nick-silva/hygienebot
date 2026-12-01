@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hygienebot.connectors.base import Capability, Category, ConnectorSpec, SecretField
 
@@ -47,6 +48,18 @@ class LlmConfig(BaseModel):
         title="Address",
         description="Only for local or OpenAI-compatible endpoints.",
     )
+
+    @field_validator("base_url")
+    @classmethod
+    def _web_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("must be an http or https address")
+        if parts.username or parts.password:
+            raise ValueError("must not contain a user name or password; a key has its own setting")
+        return value
 
 
 SLACK_SPEC = ConnectorSpec(

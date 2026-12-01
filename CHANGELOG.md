@@ -21,6 +21,13 @@ Milestone M0 (skeleton), first part.
 - A log redactor that removes secrets, credential-shaped text, email addresses and the home folder from logs, warnings and uncaught errors.
 - Documentation: quick start, architecture, security, scenarios, development guide, roadmap, decision log and the product requirements.
 - GPU guard: `hygienebot gpu run -- COMMAND` gives a local-model run the graphics card to itself. It stops the containers listed in a per-machine guard file, refuses while one is in the middle of a job, and afterwards unloads the model and starts them again. `hygienebot gpu status` shows what shares the card, and `hygienebot gpu release` finishes a run that was interrupted.
+- A connector for a local model through Ollama. Setting `HYGIENEBOT_LLM_MODEL` connects it, and `hygienebot doctor` checks it with one call that must come back in a fixed structure, then reports how long the model took and how much of it is on the GPU.
+- Connection settings can come from environment variables named `HYGIENEBOT_<CONNECTION>_<SETTING>`, until the setup wizard exists.
+- On a machine with a GPU guard file, a local model is called only inside `hygienebot gpu run`.
+
+### Changed
+
+- Reports no longer include the HTTP client's request log, which named the address of each service called.
 
 ### Fixed
 

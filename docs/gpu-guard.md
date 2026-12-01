@@ -28,6 +28,12 @@ Step 5 happens only after step 4 succeeds. If the model cannot be unloaded, the 
 
 Whenever something is unclear, the guard picks the outcome that keeps its promise: it refuses to start, or it leaves a container stopped and tells you.
 
+## The bot's own calls
+
+Once a guard file exists, the bot itself calls a local model on this machine only inside a guarded run. Outside one, a call is refused before it reaches the model server, and the message says to use `hygienebot gpu run`. Inside one, the bot still checks the listed containers before every call, so a container that someone starts halfway through is noticed.
+
+This is what keeps the model from being left in memory after a stray call. A model server on another machine is not affected.
+
 ## The guard file
 
 The file describes the machine, not one install, so it lives in your settings folder and survives a reset of the bot's data directory.
@@ -119,4 +125,4 @@ Exit codes of `hygienebot gpu run`:
 - **It knows only the containers you list.** A container you did not list, or a program using the GPU outside a container, is not seen.
 - **It needs the `docker` command and runs on the machine itself.** A bot running inside a container cannot stop its neighbors, and should not be given the access that would take.
 - **It unloads every model the server holds**, not only the one the command used.
-- **A direct call is not blocked yet.** Today the guard protects commands started through `hygienebot gpu run`. The model connector, which is the next work package, will also check the listed containers before each call to a local model.
+- **It guards the bot's own calls, not other programs.** Anything else on the machine that talks to the model server is outside its reach.

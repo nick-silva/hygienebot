@@ -2,7 +2,7 @@
 
 This gets the bot running in demo mode in about two minutes. Demo mode uses a built-in sample team, so you need no Slack workspace, no Jira site, no model and no keys.
 
-Connecting real accounts is not available yet. It arrives with the rest of milestone M0 (see the [roadmap](roadmap.md)).
+Connecting Slack and Jira is not available yet. It arrives with the rest of milestone M0 (see the [roadmap](roadmap.md)). A local model can be connected and checked today, as [Connections](connections.md) describes.
 
 ## 1. Install
 
@@ -86,4 +86,4 @@ The `demo` and `doctor` reports are written to be pasted into a bug report. They
 
 ## What comes next
 
-The remaining parts of M0 connect the real services: a setup wizard, the Slack connector over Socket Mode, a small Jira Cloud client and the model connector, with a container image to run it all. After that, M1 adds the first real feature: reading standup updates and proposing status changes.
+The remaining parts of M0 connect the real services: a setup wizard, the Slack connector over Socket Mode, a small Jira Cloud client and hosted model providers, with a container image to run it all. The connector for a local model exists already. After that, M1 adds the first real feature: reading standup updates and proposing status changes.

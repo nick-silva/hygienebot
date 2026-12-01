@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import platform
 import shutil
 import subprocess
@@ -20,10 +21,13 @@ from pathlib import Path
 from hygienebot import __version__
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
 from hygienebot.connectors.base import HealthStatus
+from hygienebot.connectors.factory import settings_from_env
+from hygienebot.connectors.registry import default_registry
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
 from hygienebot.gpuguard import (
+    GUARDED_RUN_ENV,
     Claim,
     GpuBusyError,
     GpuGuard,
@@ -126,13 +130,15 @@ def run_doctor(args: argparse.Namespace) -> int:
         return run_demo(args)
 
     settings = Settings.from_env()
-    if not settings.data_dir.exists():
+    described = any(settings_from_env(spec, os.environ) for spec in default_registry().specs())
+    if not settings.data_dir.exists() and not described:
         say(f"Hygiene Bot {__version__}")
         say(f"Data directory: {display_path(settings.data_dir)} (not created yet)")
         say(f"Database schema: none yet (this build expects {head_revision()})")
         say()
         say("Nothing is set up yet. Run `hygienebot demo` to see the bot on a sample team.")
-        say("The setup wizard for real connections is the next part of milestone M0.")
+        say("docs/connections.md shows how to connect a local model today. The setup")
+        say("wizard and the Slack and Jira connections are later parts of milestone M0.")
         return 1
 
     runtime = open_runtime(settings)
@@ -276,7 +282,8 @@ def announce_handback(handback: Handback) -> None:
 
 def run_child(argv: Sequence[str]) -> int:
     # This is the command the person typed after `--`, run as typed with no shell.
-    process = subprocess.Popen(argv)  # noqa: S603
+    # The marker tells it, and anything it starts, that it is inside a guarded run.
+    process = subprocess.Popen(argv, env={**os.environ, GUARDED_RUN_ENV: "1"})  # noqa: S603
     try:
         return process.wait()
     except KeyboardInterrupt:

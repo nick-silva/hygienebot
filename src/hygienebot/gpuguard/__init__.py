@@ -1,6 +1,7 @@
 """The GPU guard. See `guard.py` for what it promises."""
 
 from hygienebot.gpuguard.guard import (
+    GUARDED_RUN_ENV,
     Blocker,
     Busy,
     BusyReport,
@@ -21,6 +22,7 @@ from hygienebot.gpuguard.settings import (
 )
 
 __all__ = [
+    "GUARDED_RUN_ENV",
     "GUARD_FILE_ENV",
     "Blocker",
     "Busy",

@@ -4,7 +4,7 @@ A self-hosted Slack bot that keeps Jira in step with what the team actually says
 
 It listens where status is spoken (standup threads and meeting notes first, commits and builds later), compares that with the tracker and the team's own standards, and sends each owner a ready-to-apply fix by direct message. The owner accepts, edits, rejects with a note, or mutes. Nothing is written to Jira until a person says yes.
 
-> **Status: early.** Milestone M0 is in progress. Today the project runs in demo mode on a built-in sample team, with the data layer, the connection framework, health checks and the web shell in place. It does not connect to a real Slack or Jira yet, and it does not detect anything yet. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
+> **Status: early.** Milestone M0 is in progress. Today the project runs in demo mode on a built-in sample team, with the data layer, the connection framework, health checks and the web shell in place. It can connect to a local model and check it. It does not connect to a real Slack or Jira yet, and it does not detect anything yet. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
 
 ## Try it in two minutes
 
@@ -69,6 +69,7 @@ Commercial products now ship a similar loop. This project is the open, self-host
 | [Architecture](docs/architecture.md) | See how the pieces fit, and what exists today |
 | [Security and keys](docs/security.md) | See how keys are kept out of this public repository |
 | [Scenarios](docs/scenarios.md) | Write a scenario: a small world with known answers |
+| [Connections](docs/connections.md) | Connect and check a local model |
 | [GPU guard](docs/gpu-guard.md) | Run a local model on a machine whose graphics card is shared |
 | [Development](docs/development.md) | Set up, run the checks and follow the conventions |
 | [Roadmap](docs/roadmap.md) | See the milestones and what is done |

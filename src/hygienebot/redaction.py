@@ -199,6 +199,9 @@ def configure_logging(level: str = "INFO") -> None:
     root.setLevel(level.upper())
     # Migration progress is noise at start-up; problems still surface as warnings.
     logging.getLogger("alembic").setLevel(logging.WARNING)
+    # The HTTP client logs the address of every request. That is noise, and for a
+    # tracker it names a private site in a report that is meant to be pasted.
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     logging.captureWarnings(True)
     sys.excepthook = _print_uncaught
     threading.excepthook = _print_uncaught_in_thread

@@ -33,7 +33,7 @@ On Windows the data directory relies on its folder's own permissions. The defaul
 ## What the bot does with a secret
 
 - **Encrypts it before storage.** The database file holds only ciphertext. A test reads the raw file to prove it.
-- **Keeps it out of logs.** Log lines, warnings and uncaught errors all pass through a redactor. It removes every secret the bot has handled, anything shaped like a known credential, random-looking values assigned to names such as `token` or `key`, email addresses, and the path of the home folder.
+- **Keeps it out of logs.** Log lines, warnings and uncaught errors all pass through a redactor. It removes every secret the bot has handled, anything shaped like a known credential, random-looking values assigned to names such as `token` or `key`, email addresses, and the path of the home folder. The HTTP client's own request log is switched off, because it would name the address of every service the bot calls.
 - **Shows it only by source.** `hygienebot doctor` says where the key came from, never what it is. The `demo` and `doctor` reports are written to be pasted into a bug report.
 - **Never sends it to the model.**
 

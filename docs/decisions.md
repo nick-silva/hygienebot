@@ -123,3 +123,15 @@ D-020 later changed how the GPU is freed: by stopping the listed containers inst
 *2026-11-30.* This replaces the first half of D-012. Before a local-model run, the GPU guard fully stops the containers listed as sharing the GPU, and starts them again once the model has been unloaded. It refuses to start while one of them is in the middle of a job, and whenever it cannot confirm what a container is doing. Such runs go through one command, `hygienebot gpu run`.
 
 **Why.** Refusing to run whenever the GPU was in use left the shutting down, and the starting up again, to whoever was at the keyboard. A workload asked to free its memory can still hold some of it, and a stopped container holds none. The promise that matters is that the model and a listed container are never on the GPU together, so every unclear case is settled in that direction: refuse, or leave the container stopped and say so. Details are in [GPU guard](gpu-guard.md).
+
+## D-021 The local model is called through Ollama's own interface
+
+*2026-11-30.* The connector for a local model speaks Ollama's native HTTP interface through a small in-house client, on the HTTP library the tracker client will also use. How hosted providers are called is decided with that work package. The plan of record there is still Pydantic AI.
+
+**Why.** The native interface enforces a JSON schema while the model writes, accepts options such as the context size with each call, and reports loading time, reply time and how much of the model is on the GPU. The OpenAI-compatible interface that a general model library would use shows less of that. One local provider is little code to own, and it adds no dependency beyond the HTTP client.
+
+## D-022 On a guarded machine, a local model is called only inside a guarded run
+
+*2026-11-30.* When a GPU guard file exists, the bot refuses to call a local model on the same machine unless the call comes from a command that `hygienebot gpu run` started.
+
+**Why.** A check made only at the moment of a call would let the model stay in memory afterwards, and a container started later would meet it on the GPU. Inside a guarded run every call sits between a stop and a hand-back that unloads the model.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from hygienebot.clock import Clock, SystemClock
 from hygienebot.config import Settings, check_data_dir
 from hygienebot.connectors.base import Connector
+from hygienebot.connectors.factory import connectors_from_env
 from hygienebot.connectors.registry import ConnectorRegistry, default_registry
 from hygienebot.datahome.db import create_db_engine, create_session_factory
 from hygienebot.datahome.migrate import MigrationResult, upgrade
@@ -49,12 +51,20 @@ def open_runtime(
     clock: Clock | None = None,
     connectors: Mapping[str, Connector] | None = None,
     registry: ConnectorRegistry | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> Runtime:
-    """Create the data home if needed, migrate it, and wire the services together."""
+    """Create the data home if needed, migrate it, and wire the services together.
+
+    Pass `connectors` to supply them directly, as demo mode does with its
+    stand-ins. Otherwise they are built from the environment's settings.
+    """
     check_data_dir(settings.data_dir)
     clock = clock or SystemClock()
     registry = registry or default_registry()
-    live = dict(connectors or {})
+    if connectors is None:
+        live = connectors_from_env(registry, os.environ if env is None else env)
+    else:
+        live = dict(connectors)
 
     home = DataHome(settings.data_dir)
     home.ensure()

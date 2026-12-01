@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import http.server
 import json
-import socket
+import os
 import subprocess
 import sys
 import threading
 import urllib.error
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +19,7 @@ from hygienebot.clock import FixedClock
 from hygienebot.config import ConfigError, default_config_dir
 from hygienebot.gpuguard import (
     GUARD_FILE_ENV,
+    GUARDED_RUN_ENV,
     Busy,
     BusyReport,
     GpuBusyError,
@@ -45,6 +44,7 @@ from hygienebot.gpuguard.guard import RECORD_NAME, probe_busy
 from hygienebot.gpuguard.http import BadReply, NoAnswer, NotListening, get_json
 from hygienebot.gpuguard.lock import ClaimLock
 from hygienebot.gpuguard.modelserver import OllamaServer
+from tests.webstub import answering, closed_address, serving
 
 RUNNING = ContainerState.RUNNING
 STOPPED = ContainerState.STOPPED
@@ -175,61 +175,6 @@ class World:
         return self.state_dir / RECORD_NAME
 
 
-Route = Callable[[str, str, bytes], tuple[int, bytes]]
-
-
-class _QuietServer(http.server.ThreadingHTTPServer):
-    def handle_error(self, request: object, client_address: object) -> None:
-        """A client that gave up waiting is expected in these tests."""
-
-
-@contextmanager
-def serving(route: Route) -> Iterator[str]:
-    """Run a small local web server for one test and yield its address."""
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def _answer(self, method: str) -> None:
-            length = int(self.headers.get("Content-Length") or 0)
-            status, body = route(method, self.path, self.rfile.read(length))
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self) -> None:
-            self._answer("GET")
-
-        def do_POST(self) -> None:
-            self._answer("POST")
-
-        def log_message(self, format: str, *args: object) -> None:
-            """Keep test output clean."""
-
-    server = _QuietServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
-
-
-def answering(reply: object, status: int = 200) -> Route:
-    body = json.dumps(reply).encode()
-    return lambda _method, _path, _body: (status, body)
-
-
-def closed_address() -> str:
-    """An address on this machine where nothing is listening."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port: int = probe.getsockname()[1]
-    return f"http://127.0.0.1:{port}"
-
-
 def refuse_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every status call fail the way a closed port does, without the wait."""
 
@@ -286,10 +231,29 @@ def test_an_empty_file_is_a_guard_with_nothing_to_stop(tmp_path: Path) -> None:
     assert config.containers == ()
 
 
-def test_no_file_means_no_guard(tmp_path: Path) -> None:
+def test_no_file_means_no_guard() -> None:
+    assert guard_file_path({}).name == "gpu-guard.toml"
+    assert not guard_file_path({}).exists()
+    assert load_guard_config({}) is None
+
+
+def test_the_guard_file_sits_in_the_settings_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Undo the pin from conftest for this one test. The mapping below names a
+    # temporary folder for every platform, so the real home folder is not used.
+    monkeypatch.setattr("hygienebot.gpuguard.settings.default_config_dir", default_config_dir)
     env = {"APPDATA": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path)}
     assert guard_file_path(env) == tmp_path / "hygienebot" / "gpu-guard.toml"
     assert load_guard_config(env) is None
+
+
+def test_tests_cannot_see_this_machines_guard_file() -> None:
+    """A mapping with no folders in it must lead to the empty test folder, not to home."""
+    env: dict[str, str]
+    for env in ({}, {"PATH": "x"}):
+        assert "no-machine-settings" in guard_file_path(env).parts
+        assert load_guard_config(env) is None
 
 
 def test_a_named_file_that_is_missing_is_an_error(tmp_path: Path) -> None:
@@ -1022,3 +986,35 @@ def test_run_speaks_of_several_containers_as_them(
     assert f"stop {STUDIO}, {UPSCALER} first and start them again" in capsys.readouterr().out
     assert cli.main(["gpu", "run", "--", *python("pass")]) == 0
     assert "starts them again when it ends" in capsys.readouterr().out
+
+
+# --- calls to a local model on a guarded machine ----------------------------------
+
+
+def test_a_local_call_must_be_inside_a_guarded_run(tmp_path: Path) -> None:
+    world = World(tmp_path, {STUDIO: STOPPED})
+    guard = world.guard()
+
+    with pytest.raises(GpuBusyError, match="not running inside a guarded run") as caught:
+        guard.ensure_guarded_run({})
+    assert "hygienebot gpu run" in caught.value.fix
+
+    guard.ensure_guarded_run({GUARDED_RUN_ENV: "1"})
+
+    # Inside a guarded run, a container that someone starts is still noticed.
+    world.containers.states[STUDIO] = RUNNING
+    with pytest.raises(GpuBusyError, match="is running and shares the GPU"):
+        guard.ensure_guarded_run({GUARDED_RUN_ENV: "1"})
+    assert world.log == []
+
+
+def test_run_marks_its_command_as_guarded(machine: World, tmp_path: Path) -> None:
+    marker = tmp_path / "marker.txt"
+    lines = (
+        "import os, pathlib, sys",
+        f"pathlib.Path(sys.argv[1]).write_text(os.environ.get('{GUARDED_RUN_ENV}', 'unset'))",
+    )
+    assert os.environ.get(GUARDED_RUN_ENV) is None
+    assert cli.main(["gpu", "run", "--", *python(*lines), str(marker)]) == 0
+    assert marker.read_text() == "1"
+    assert os.environ.get(GUARDED_RUN_ENV) is None  # Only the command is marked.

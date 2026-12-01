@@ -22,7 +22,8 @@ The bot starts, connects to all three services and says hello.
 - [ ] Container: one Docker image, one data volume, a Compose file
 - [ ] Slack connector: manifest generator, Socket Mode connection, test DM
 - [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata
-- [ ] Model connector: a local model first, then API-key providers, each with a schema test call and a GPU guard check before a local call
+- [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
+- [ ] Model connector, hosted: API-key providers, each with a schema test call
 - [ ] Setup wizard: first-run setup code, the three connection steps, sign-in by Slack link
 - [x] GPU guard: a local-model run stops the listed containers that share the GPU, refuses while one is busy, then unloads the model and starts them again
 

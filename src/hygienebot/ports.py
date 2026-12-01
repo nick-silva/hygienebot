@@ -16,7 +16,14 @@ SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 
 class PortError(Exception):
-    """An outside system refused a request. The message is safe to show."""
+    """An outside system refused a request. The message is safe to show.
+
+    `fix` says what the person can do about it, when there is something specific.
+    """
+
+    def __init__(self, message: str, fix: str | None = None) -> None:
+        super().__init__(message)
+        self.fix = fix
 
 
 class ModelOutputError(PortError):

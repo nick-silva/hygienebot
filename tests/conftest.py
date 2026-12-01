@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 from collections.abc import Iterator
@@ -35,12 +36,14 @@ def _restore_process_wide_logging() -> Iterator[None]:
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     alembic_level = logging.getLogger("alembic").level
+    http_level = logging.getLogger("httpx2").level
     hook, thread_hook = sys.excepthook, threading.excepthook
     yield
     logging.captureWarnings(False)
     root.handlers[:] = handlers
     root.setLevel(level)
     logging.getLogger("alembic").setLevel(alembic_level)
+    logging.getLogger("httpx2").setLevel(http_level)
     sys.excepthook = hook
     threading.excepthook = thread_hook
 
@@ -49,15 +52,25 @@ def _restore_process_wide_logging() -> Iterator[None]:
 def _no_machine_settings(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tests never read this machine's settings folder, and never run Docker.
+    """Tests never read this machine's settings or data folders, and never run Docker.
 
     A developer's real GPU guard file names real containers. A test that found
     it could stop them.
     """
     empty = tmp_path_factory.getbasetemp() / "no-machine-settings"
-    monkeypatch.setenv("APPDATA", str(empty))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(empty))
-    monkeypatch.delenv("HYGIENEBOT_GPU_GUARD_FILE", raising=False)
+    for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, str(empty))
+    # The variables above are not enough: code that is handed its own environment
+    # mapping falls back to the real home folder when the mapping lacks them. So
+    # the guard file's default place is pinned as well. Only a test that names a
+    # file of its own, through HYGIENEBOT_GPU_GUARD_FILE, reads a guard file.
+    monkeypatch.setattr(
+        "hygienebot.gpuguard.settings.default_config_dir",
+        lambda _env=None: empty / "hygienebot",
+    )
+    # Nor do settings from the developer's shell, such as a real model connection.
+    for name in [name for name in os.environ if name.startswith("HYGIENEBOT_")]:
+        monkeypatch.delenv(name)
 
     def no_docker(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("a test tried to run the real docker command")
