@@ -44,6 +44,8 @@ def build_manifest(name: str = DEFAULT_NAME) -> dict[str, Any]:
         },
         "oauth_config": {"scopes": {"bot": list(BOT_SCOPES)}},
         "settings": {
+            # Button presses arrive over the same connection the bot opens.
+            "interactivity": {"is_enabled": True},
             "org_deploy_enabled": False,
             # Events arrive over a connection the bot opens, so it needs no public address.
             "socket_mode_enabled": True,

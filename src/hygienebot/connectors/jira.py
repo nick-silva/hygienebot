@@ -151,6 +151,29 @@ class JiraTracker:
         ]
         return [name for name in names if name]
 
+    async def find_user(self, name: str) -> TrackerUser | None:
+        """The one person on the site with exactly this display name, or None."""
+        base = self._base or self.site_url
+        try:
+            async with httpx2.AsyncClient(
+                transport=self._transport, timeout=REQUEST_SECONDS
+            ) as client:
+                base = await self._base_url(client)
+                reply = await client.get(
+                    f"{base}/rest/api/3/users/search", params={"maxResults": 200}, auth=self._auth
+                )
+            found = reply.json() if reply.status_code == 200 else []
+        except (httpx2.HTTPError, ValueError) as error:
+            raise PortError("Jira could not list the people on the site.") from error
+        matches = [
+            person
+            for person in _list(found)
+            if isinstance(person, dict) and _text(person.get("displayName")) == name
+        ]
+        if len(matches) != 1:
+            return None
+        return TrackerUser(account_id=_text(matches[0].get("accountId")), display_name=name)
+
     # --- writes ----------------------------------------------------------------
 
     async def move_issue(self, key: str, to_status: str) -> None:

@@ -7,6 +7,7 @@ what lets the same scenarios drive tests, the demo and the live sandbox.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
@@ -59,12 +60,29 @@ class SentMessage:
     to_user_id: str
     text: str
     ts: str
+    channel: str = ""
+
+
+@dataclass(frozen=True)
+class ChatAction:
+    """A button under a message. `value` comes back when it is pressed."""
+
+    id: str
+    label: str
+    value: str
+    primary: bool = False
 
 
 class ChatPort(Protocol):
     async def identity(self) -> ChatIdentity: ...
 
-    async def send_direct_message(self, user_id: str, text: str) -> SentMessage: ...
+    async def send_direct_message(
+        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+    ) -> SentMessage: ...
+
+    async def update_message(self, channel: str, ts: str, text: str) -> None:
+        """Replace a message the bot sent, buttons included."""
+        ...
 
 
 # --- tracker ----------------------------------------------------------------
@@ -108,6 +126,10 @@ class TrackerPort(Protocol):
 
     async def transitions(self, key: str) -> list[str]:
         """Statuses this issue may move to from where it is now."""
+        ...
+
+    async def move_issue(self, key: str, to_status: str) -> None:
+        """Move an issue to an allowed status, or raise PortError."""
         ...
 
 

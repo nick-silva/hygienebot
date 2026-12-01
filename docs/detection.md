@@ -27,7 +27,25 @@ A proposal is stored the moment it is found, and from then on it moves through f
 
 Each proposal carries a fingerprint of its ticket, its kind of gap and the change it suggests. A second proposal with the same fingerprint is not stored, whatever became of the first. Nobody is asked the same thing twice, and a no stays a no.
 
-Storing is as far as this goes today. Sending the proposal and applying an accepted one are the next pieces.
+## Asking, and acting on the answer
+
+The ticket's owner gets a direct message with the ticket, their own words, what Jira says, the proposed change, and two buttons.
+
+- **Before asking**, the bot reads the ticket again. If it has already moved, nobody is asked.
+- **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. If the ticket moved while the question waited, the bot changes nothing and says so.
+- **Reject** changes nothing and closes the question for good.
+- **Only the person who was asked can answer.** A press by anyone else is refused.
+- **The buttons disappear** once there is an answer, and the message shows the outcome.
+
+Three commands run this by hand today, against real connections:
+
+| Command | What it does |
+| --- | --- |
+| `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira |
+| `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
+| `hygienebot serve` | Stays connected to Slack and acts on each Accept or Reject |
+
+Reading the standup channel by itself, in place of the `standup` command, is the next piece.
 
 ## Measuring it
 

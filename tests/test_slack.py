@@ -122,7 +122,15 @@ async def test_a_direct_message_opens_the_conversation_then_posts(
     assert (sent.to_user_id, sent.text, sent.ts) == (MEMBER, "Hello there.", "1700000000.000100")
     assert fake.calls == [
         ("conversations.open", BOT_TOKEN, {"users": MEMBER}),
-        ("chat.postMessage", BOT_TOKEN, {"channel": "D00000000", "text": "Hello there."}),
+        (
+            "chat.postMessage",
+            BOT_TOKEN,
+            {
+                "channel": "D00000000",
+                "text": "Hello there.",
+                "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": "Hello there."}}],
+            },
+        ),
     ]
 
 

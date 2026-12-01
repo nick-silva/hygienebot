@@ -48,7 +48,7 @@ src/hygienebot/
   gpuguard/        gives a local-model run the graphics card to itself
   services/        the one write path
   web/             server-rendered pages
-  cli.py           demo, doctor, connect, disconnect, hello, slack, gpu, new-key
+  cli.py           demo, doctor, connect, disconnect, team, standup, serve, eval, hello, slack, gpu, new-key
 scripts/
   public_guard.py  the scanner behind the hooks and CI
 tests/             one test module per part

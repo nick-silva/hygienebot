@@ -17,9 +17,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from hygienebot import __version__
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
@@ -42,7 +43,7 @@ from hygienebot.connectors.slack_manifest import (
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
-from hygienebot.detection import score
+from hygienebot.detection import Statement, detect_status_drift, score
 from hygienebot.detection.run import detect_in_scenario
 from hygienebot.gpuguard import (
     GUARDED_RUN_ENV,
@@ -56,11 +57,14 @@ from hygienebot.gpuguard import (
     load_guard_config,
 )
 from hygienebot.gpuguard.containers import ContainerState
-from hygienebot.ports import ModelPort, PortError
+from hygienebot.ports import ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.redaction import REDACTOR, configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.services.connections import ConnectionView
+from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
+from hygienebot.services.proposals import ProposalError, ProposalState
+from hygienebot.services.team import Person, Team
 
 STATUS_MARKS = {
     HealthStatus.OK: "[OK]     ",
@@ -398,6 +402,143 @@ def run_eval(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def run_team_set(args: argparse.Namespace) -> int:
+    """Save the team: its project, its channel, and who is who in Slack and Jira."""
+    runtime = open_runtime(Settings.from_env())
+    try:
+        jira = runtime.connectors.get("jira")
+        find = getattr(jira, "find_user", None)
+        if find is None:
+            say("Jira is not connected, so people cannot be looked up there.")
+            return 1
+        people = []
+        for entry in args.member:
+            chat_id, _, name = entry.partition("=")
+            if not MEMBER_ID.fullmatch(chat_id) or not name:
+                complain(f"hygienebot: write each member as MEMBER_ID=Name in Jira, not {entry}")
+                return EXIT_USAGE
+            found = asyncio.run(find(name))
+            if found is None:
+                say(f"Jira has no single person named {name}. Nothing was saved.")
+                return 1
+            people.append(Person(name=name, chat_id=chat_id, tracker_id=found.account_id))
+        team = Team(
+            project=args.project,
+            channel=args.channel,
+            owner_chat_id=args.owner,
+            people=tuple(people),
+        )
+        runtime.team.save(team, actor="team set")
+        say(f"Saved: project {team.project}, {len(people)} person(s) matched in Jira.")
+        return 0
+    except PortError as error:
+        say(f"Nothing was saved. {error}")
+        return 1
+    finally:
+        runtime.close()
+
+
+def live_parts(runtime: Runtime) -> tuple[Team, ProposalFlow] | None:
+    """The team and the flow for a real install, or None with the reason printed."""
+    team = runtime.team.get()
+    chat, tracker = runtime.connectors.get("slack"), runtime.connectors.get("jira")
+    if team is None:
+        say("No team is set up yet. Run `hygienebot team set` first.")
+        return None
+    if not hasattr(chat, "update_message") or not hasattr(tracker, "move_issue"):
+        say(
+            "Slack and Jira must both be connected. Run `hygienebot doctor` to see what is missing."
+        )
+        return None
+    flow = ProposalFlow(runtime.proposals, cast(ChatPort, chat), cast(TrackerPort, tracker))
+    return team, flow
+
+
+def run_standup(args: argparse.Namespace) -> int:
+    """Take one person's standup update, find what Jira is missing, and ask its owner."""
+    runtime = open_runtime(Settings.from_env())
+    try:
+        parts = live_parts(runtime)
+        model = runtime.connectors.get("llm")
+        if parts is None:
+            return 1
+        if not hasattr(model, "complete"):
+            say("No usable model is connected. Run `hygienebot connect llm` first.")
+            return 1
+        team, flow = parts
+
+        async def work() -> int:
+            found = await detect_status_drift(
+                [Statement(author_id=args.speaker, text=args.text)],
+                cast(TrackerPort, runtime.connectors["jira"]),
+                cast(ModelPort, model),
+                project=team.project,
+                tracker_id=team.tracker_id,
+                chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
+                owner_id=team.owner_chat_id,
+            )
+            if not found:
+                say(
+                    "Nothing to ask about: the update matches Jira, or says nothing about a ticket."
+                )
+            for proposal in found:
+                line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
+                if not proposal.to:
+                    say(f"{line}. Not sent: the ticket's owner is not on the team list.")
+                    continue
+                stored = runtime.proposals.record(proposal)
+                if stored is None:
+                    say(f"{line}. Not sent: this was asked before.")
+                    continue
+                after = await flow.send(stored)
+                if after.state is ProposalState.SENT:
+                    say(f"{line}. Asked {proposal.to} by direct message.")
+                else:
+                    say(f"{line}. Not sent: {after.note}")
+            return 0
+
+        return asyncio.run(work())
+    except PortError as error:
+        say(f"Stopped. {error}")
+        if error.fix:
+            say(f"Fix: {error.fix}")
+        return 1
+    finally:
+        runtime.close()
+
+
+def run_serve(_args: argparse.Namespace) -> int:
+    """Stay connected to Slack and act on each Accept or Reject as it is pressed."""
+    runtime = open_runtime(Settings.from_env())
+    try:
+        parts = live_parts(runtime)
+        if parts is None:
+            return 1
+        _team, flow = parts
+
+        def on_action(action_id: str, value: str, user_id: str) -> None:
+            if action_id not in (ACCEPT, REJECT) or not value.isdigit():
+                return
+            try:
+                outcome = asyncio.run(flow.decide(int(value), user_id, accept=action_id == ACCEPT))
+            except (ProposalError, PortError) as error:
+                outcome = f"not carried out. {error}"
+            say(f"Proposal {value}, {action_id.rpartition('.')[2]} by {user_id}: {outcome}")
+
+        socket = cast(Any, runtime.connectors["slack"]).listen(on_action)
+        say("Listening for answers in Slack. Ctrl+C stops it.")
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            say("Stopped.")
+        finally:
+            socket.close()
+        return 0
+    finally:
+        runtime.close()
+
+
 def run_new_key(_args: argparse.Namespace) -> int:
     # Printed on purpose and exactly once: the person running this needs the value
     # to set HYGIENEBOT_SECRET_KEY. It is not stored or logged anywhere. The note
@@ -641,6 +782,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument("--scenario", help="one built-in scenario (default: all of them)")
     evaluate.set_defaults(handler=run_eval)
+
+    team = commands.add_parser("team", help="say who is on the team")
+    team_commands = team.add_subparsers(dest="team_command", required=True)
+    team_set = team_commands.add_parser("set", help="save the team's project, channel and people")
+    team_set.add_argument("--project", required=True, help="the Jira project key")
+    team_set.add_argument("--channel", required=True, help="the standup channel's ID")
+    team_set.add_argument("--owner", help="the project owner's Slack member ID")
+    team_set.add_argument(
+        "--member",
+        action="append",
+        default=[],
+        metavar="MEMBER_ID=NAME",
+        help="a person: Slack member ID, then their name in Jira. Repeat for each",
+    )
+    team_set.set_defaults(handler=run_team_set)
+
+    standup = commands.add_parser(
+        "standup", help="check one person's standup update against Jira and ask the owner"
+    )
+    standup.add_argument("--as", dest="speaker", required=True, metavar="MEMBER_ID")
+    standup.add_argument("--text", required=True, help="what they said")
+    standup.set_defaults(handler=run_standup)
+
+    serve = commands.add_parser("serve", help="stay connected to Slack and act on each answer")
+    serve.set_defaults(handler=run_serve)
 
     hello = commands.add_parser("hello", help="send yourself a test message in Slack")
     hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your Slack member ID")

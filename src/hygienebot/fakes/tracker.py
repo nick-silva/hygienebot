@@ -68,6 +68,18 @@ class FakeTracker:
         issue = await self.get_issue(key)
         return list(self.workflow.get(issue.status, ()))
 
+    async def move_issue(self, key: str, to_status: str) -> None:
+        issue = await self.get_issue(key)
+        if to_status not in self.workflow.get(issue.status, ()):
+            raise PortError(f"{key} cannot move to {to_status} from where it is now.")
+        self.issues[key] = TrackerIssue(
+            key=issue.key,
+            type=issue.type,
+            summary=issue.summary,
+            status=to_status,
+            assignee_id=issue.assignee_id,
+        )
+
     async def check(self) -> Health:
         try:
             me = await self.myself()

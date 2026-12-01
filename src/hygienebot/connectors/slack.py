@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.socket_mode import SocketModeClient
+from slack_sdk.socket_mode.request import SocketModeRequest
+from slack_sdk.socket_mode.response import SocketModeResponse
 from slack_sdk.web import SlackResponse
 
 from hygienebot.connectors.base import Health
 from hygienebot.connectors.slack_manifest import BOT_SCOPES
-from hygienebot.ports import ChatIdentity, PortError, SentMessage
+from hygienebot.ports import ChatAction, ChatIdentity, PortError, SentMessage
 
 BOT_TOKEN_PREFIX = "xoxb-"  # noqa: S105 - how a bot token starts, not a token
 APP_TOKEN_PREFIX = "xapp-"  # noqa: S105 - how an app-level token starts, not a token
@@ -76,6 +78,25 @@ T = TypeVar("T")
 def _field(response: SlackResponse, name: str) -> str:
     value = response.get(name)
     return value if isinstance(value, str) else ""
+
+
+def message_blocks(text: str, actions: Sequence[ChatAction]) -> list[dict[str, Any]]:
+    """A message as Slack's blocks: the text, then one button for each action."""
+    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
+    if actions:
+        buttons = []
+        for action in actions:
+            button: dict[str, Any] = {
+                "type": "button",
+                "action_id": action.id,
+                "value": action.value,
+                "text": {"type": "plain_text", "text": action.label},
+            }
+            if action.primary:
+                button["style"] = "primary"
+            buttons.append(button)
+        blocks.append({"type": "actions", "elements": buttons})
+    return blocks
 
 
 def granted_scopes(response: SlackResponse) -> set[str] | None:
@@ -143,17 +164,53 @@ class SlackChat:
             workspace=_field(response, "team"),
         )
 
-    async def send_direct_message(self, user_id: str, text: str) -> SentMessage:
+    async def send_direct_message(
+        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+    ) -> SentMessage:
         errors = BOT_TOKEN_ERRORS | MESSAGE_ERRORS
         opened = await self._ask(lambda: self._client.conversations_open(users=user_id), errors)
         channel: Any = opened.get("channel")
         channel_id = channel.get("id") if isinstance(channel, dict) else None
         if not isinstance(channel_id, str):
             raise PortError("Slack opened the conversation but did not say where it is.")
+        blocks = message_blocks(text, actions)
         posted = await self._ask(
-            lambda: self._client.chat_postMessage(channel=channel_id, text=text), errors
+            lambda: self._client.chat_postMessage(channel=channel_id, text=text, blocks=blocks),
+            errors,
         )
-        return SentMessage(to_user_id=user_id, text=text, ts=_field(posted, "ts"))
+        return SentMessage(
+            to_user_id=user_id, text=text, ts=_field(posted, "ts"), channel=channel_id
+        )
+
+    async def update_message(self, channel: str, ts: str, text: str) -> None:
+        blocks = message_blocks(text, ())
+        await self._ask(
+            lambda: self._client.chat_update(channel=channel, ts=ts, text=text, blocks=blocks),
+            BOT_TOKEN_ERRORS | MESSAGE_ERRORS,
+        )
+
+    def listen(self, on_action: Callable[[str, str, str], None]) -> SocketModeClient:
+        """Hold a Socket Mode connection open and pass each button press to `on_action`.
+
+        The callback gets the button's id, its value and the member who pressed
+        it. Slack is told at once that the press arrived, before any work starts.
+        """
+
+        def on_request(client: Any, request: SocketModeRequest) -> None:
+            client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))
+            payload = request.payload if isinstance(request.payload, dict) else {}
+            if request.type != "interactive" or payload.get("type") != "block_actions":
+                return
+            user = payload.get("user")
+            user_id = user.get("id") if isinstance(user, dict) else None
+            for action in payload.get("actions") or []:
+                if isinstance(action, dict) and isinstance(user_id, str):
+                    on_action(str(action.get("action_id")), str(action.get("value")), user_id)
+
+        socket = SocketModeClient(app_token=self._app_token, web_client=self._client)
+        socket.socket_mode_request_listeners.append(on_request)
+        socket.connect()
+        return socket
 
     # --- the health check ------------------------------------------------------
 

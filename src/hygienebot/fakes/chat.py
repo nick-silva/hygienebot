@@ -5,7 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from hygienebot.connectors.base import Health
-from hygienebot.ports import ChannelMessage, ChatIdentity, ChatMember, PortError, SentMessage
+from hygienebot.ports import (
+    ChannelMessage,
+    ChatAction,
+    ChatIdentity,
+    ChatMember,
+    PortError,
+    SentMessage,
+)
 
 
 class FakeChat:
@@ -25,6 +32,8 @@ class FakeChat:
         self.missing_scopes = tuple(missing_scopes)
         self.channel_messages: list[ChannelMessage] = []
         self.outbox: list[SentMessage] = []
+        self.buttons: dict[str, tuple[ChatAction, ...]] = {}
+        self.edits: list[tuple[str, str, str]] = []
         self._tick = 0
 
     def _next_ts(self) -> str:
@@ -44,12 +53,21 @@ class FakeChat:
     async def identity(self) -> ChatIdentity:
         return ChatIdentity(bot_user_id="BOT", bot_name=self.bot_name, workspace=self.workspace)
 
-    async def send_direct_message(self, user_id: str, text: str) -> SentMessage:
+    async def send_direct_message(
+        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+    ) -> SentMessage:
         if user_id not in self.members:
             raise PortError(f"No member with id '{user_id}' in this workspace.")
-        sent = SentMessage(to_user_id=user_id, text=text, ts=self._next_ts())
+        sent = SentMessage(
+            to_user_id=user_id, text=text, ts=self._next_ts(), channel=f"dm-{user_id}"
+        )
         self.outbox.append(sent)
+        self.buttons[sent.ts] = tuple(actions)
         return sent
+
+    async def update_message(self, channel: str, ts: str, text: str) -> None:
+        self.edits.append((channel, ts, text))
+        self.buttons.pop(ts, None)
 
     async def check(self) -> Health:
         if self.missing_scopes:
