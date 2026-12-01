@@ -102,7 +102,9 @@ PLACEHOLDER_MARKERS = (
     "...",
     "****",
 )
-WORDS = re.compile(r"[a-z]+(?:[-_./][a-z]+)+|[A-Z]+(?:[-_./][A-Z]+)+")
+# Words joined by separators: a slug, a constant name, a file path, or a dotted
+# name such as package.module._helper, where two separators can meet.
+WORDS = re.compile(r"[a-z]+(?:[-_./]+[a-z]+)+|[A-Z]+(?:[-_./]+[A-Z]+)+")
 # A slot to be filled in later, as in a format string or a shell template.
 TEMPLATE_SLOT = re.compile(r"\{[^{}\s]*\}")
 

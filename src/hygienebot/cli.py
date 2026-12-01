@@ -1,4 +1,4 @@
-"""Command line: `hygienebot demo`, `hygienebot doctor`, `hygienebot new-key`.
+"""Command line: `hygienebot demo`, `doctor`, `new-key` and `gpu`.
 
 The `demo` and `doctor` reports are written to be pasted into a bug report: they
 pass through the redactor, show a secret only by its source, and write a home
@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import platform
+import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -21,6 +23,17 @@ from hygienebot.connectors.base import HealthStatus
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
+from hygienebot.gpuguard import (
+    Claim,
+    GpuBusyError,
+    GpuGuard,
+    Handback,
+    ModelServerError,
+    blockers,
+    guard_file_path,
+    load_guard_config,
+)
+from hygienebot.gpuguard.containers import ContainerState
 from hygienebot.redaction import configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError
@@ -31,6 +44,21 @@ STATUS_MARKS = {
     HealthStatus.FAILING: "[FAILING]",
     HealthStatus.NOT_CONFIGURED: "[MISSING]",
 }
+
+GPU_MARKS = {
+    ContainerState.RUNNING: "[RUNNING]",
+    ContainerState.STOPPED: "[STOPPED]",
+    ContainerState.MISSING: "[MISSING]",
+    ContainerState.ENGINE_OFF: "[STOPPED]",
+    ContainerState.UNKNOWN: "[UNKNOWN]",
+}
+
+EXIT_USAGE = 2
+EXIT_GPU_BUSY = 3
+EXIT_HANDBACK = 4
+EXIT_NOT_STARTED = 126
+EXIT_NOT_FOUND = 127
+INTERRUPT_GRACE_SECONDS = 30
 
 
 def say(text: str = "") -> None:
@@ -127,6 +155,196 @@ def run_new_key(_args: argparse.Namespace) -> int:
     return 0
 
 
+def complain(text: str) -> None:
+    print(redact(text), file=sys.stderr, flush=True)
+
+
+def open_guard() -> tuple[GpuGuard | None, Path]:
+    """The guard for this machine, or None when no guard file exists."""
+    path = guard_file_path()
+    config = load_guard_config()
+    return (None if config is None else GpuGuard(config, path.parent)), path
+
+
+def join_names(names: Sequence[str]) -> str:
+    return ", ".join(names)
+
+
+def it_or_them(names: Sequence[str]) -> str:
+    return "it" if len(names) == 1 else "them"
+
+
+def run_gpu_status(_args: argparse.Namespace) -> int:
+    guard, path = open_guard()
+    if guard is None:
+        say(f"GPU guard file: {display_path(path)} (not there)")
+        say()
+        say("No GPU guard is set up on this machine, so nothing is checked or stopped")
+        say("before a local-model run. docs/gpu-guard.md describes the file.")
+        return 0
+
+    say(f"GPU guard file: {display_path(path)}")
+    say()
+    statuses = guard.survey()
+    say("Containers that share the GPU")
+    if not statuses:
+        say("  none listed")
+    for status in statuses:
+        line = f"  {GPU_MARKS[status.state]} {status.name}: {status.detail}"
+        if status.busy is not None:
+            line += f"; {status.busy.detail}"
+        say(line)
+        if status.state is ContainerState.MISSING:
+            running = guard.running_names()
+            if running is not None:
+                say(f"            Running now: {join_names(running) or 'no containers'}")
+    say()
+
+    server_ok = True
+    try:
+        loaded = guard.loaded_models()
+    except ModelServerError as error:
+        server_ok = False
+        say(f"Local model server at {guard.config.model_server}: {error}")
+    else:
+        if loaded is None:
+            state = "not running"
+        elif loaded:
+            state = f"running, with {join_names(loaded)} in memory"
+        else:
+            state = "running, with no model in memory"
+        say(f"Local model server at {guard.config.model_server}: {state}")
+
+    leftover = guard.leftover()
+    if leftover:
+        say(f"Left stopped by an earlier run: {join_names(leftover)}")
+        say("  `hygienebot gpu release` starts them again.")
+    in_use = guard.in_use()
+    if in_use:
+        say("A guarded run is using the GPU right now.")
+    say()
+
+    blocked = blockers(statuses)
+    if blocked or in_use or not server_ok:
+        say("Result: a guarded run cannot start now.")
+        for blocker in blocked:
+            say(f"  {blocker.message}")
+            say(f"  Fix: {blocker.fix}")
+        return 1
+    to_stop = [status.name for status in statuses if status.state is ContainerState.RUNNING]
+    if to_stop:
+        say(
+            f"Result: a guarded run can start. It will stop {join_names(to_stop)} first "
+            f"and start {it_or_them(to_stop)} again afterwards."
+        )
+    else:
+        say("Result: a guarded run can start now. Nothing needs to stop.")
+    return 0
+
+
+def announce_claim(claim: Claim) -> None:
+    if claim.stopped_now:
+        say(
+            f"GPU guard: stopped {join_names(claim.stopped_now)}. This command starts "
+            f"{it_or_them(claim.stopped_now)} again when it ends."
+        )
+    else:
+        say("GPU guard: no listed container is running, so nothing was stopped.")
+    earlier = [name for name in claim.restore if name not in claim.stopped_now]
+    if earlier:
+        say(
+            f"GPU guard: an earlier run left {join_names(earlier)} stopped. This command "
+            f"starts {it_or_them(earlier)} again too."
+        )
+
+
+def announce_handback(handback: Handback) -> None:
+    done = []
+    if handback.unloaded:
+        done.append(f"unloaded {join_names(handback.unloaded)}")
+    if handback.started:
+        done.append(f"started {join_names(handback.started)}")
+    say(f"GPU guard: {'; '.join(done) if done else 'no model was in memory, nothing to start'}.")
+    for problem in handback.problems:
+        complain(f"GPU guard: {problem}")
+    if handback.left_stopped:
+        complain(
+            f"GPU guard: left stopped: {join_names(handback.left_stopped)}. "
+            f"Run `hygienebot gpu release` once the problem is fixed."
+        )
+
+
+def run_child(argv: Sequence[str]) -> int:
+    # This is the command the person typed after `--`, run as typed with no shell.
+    process = subprocess.Popen(argv)  # noqa: S603
+    try:
+        return process.wait()
+    except KeyboardInterrupt:
+        # Ctrl+C reaches the command as well. Wait for it to wind down, so the GPU
+        # is handed back only once the command has really stopped using it.
+        try:
+            return process.wait(timeout=INTERRUPT_GRACE_SECONDS)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            process.kill()
+            return process.wait()
+
+
+def run_gpu_run(args: argparse.Namespace) -> int:
+    command = list(args.argv)
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        complain("hygienebot: give the command after `--`, as in: hygienebot gpu run -- COMMAND")
+        return EXIT_USAGE
+
+    guard, path = open_guard()
+    if guard is None:
+        raise ConfigError(
+            f"There is no GPU guard file at {display_path(path)}. `hygienebot gpu run` "
+            f"needs one, so that a missing file can never pass for a free GPU. A file "
+            f"with no containers is enough when nothing shares the GPU. "
+            f"docs/gpu-guard.md describes it."
+        )
+    executable = shutil.which(command[0])
+    if executable is None:
+        complain(f"hygienebot: the command {command[0]} was not found.")
+        return EXIT_NOT_FOUND
+
+    try:
+        claim = guard.claim()
+    except GpuBusyError as error:
+        complain(f"hygienebot: {error}")
+        complain(f"            Fix: {error.fix}")
+        return EXIT_GPU_BUSY
+    announce_claim(claim)
+    try:
+        code = run_child([executable, *command[1:]])
+    except OSError as error:
+        complain(f"hygienebot: the command could not be started ({type(error).__name__}).")
+        code = EXIT_NOT_STARTED
+    finally:
+        handback = guard.release(claim)
+        announce_handback(handback)
+    if code == 0 and handback.problems:
+        return EXIT_HANDBACK
+    return code
+
+
+def run_gpu_release(_args: argparse.Namespace) -> int:
+    guard, _path = open_guard()
+    if guard is None:
+        say("No GPU guard is set up on this machine, so there is nothing to hand back.")
+        return 0
+    try:
+        handback = guard.recover()
+    except GpuBusyError as error:
+        complain(f"hygienebot: {error}")
+        complain(f"            Fix: {error.fix}")
+        return EXIT_GPU_BUSY
+    announce_handback(handback)
+    return EXIT_HANDBACK if handback.problems else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hygienebot",
@@ -154,6 +372,25 @@ def build_parser() -> argparse.ArgumentParser:
         "new-key", help="print a new secret key for HYGIENEBOT_SECRET_KEY"
     )
     new_key.set_defaults(handler=run_new_key)
+
+    gpu = commands.add_parser("gpu", help="give a local-model run the GPU to itself")
+    gpu_commands = gpu.add_subparsers(dest="gpu_command", required=True)
+    gpu_status = gpu_commands.add_parser(
+        "status", help="show what shares the GPU and whether a guarded run can start"
+    )
+    gpu_status.set_defaults(handler=run_gpu_status)
+    gpu_run = gpu_commands.add_parser(
+        "run",
+        help="stop the listed containers, run a command, then put everything back",
+        usage="hygienebot gpu run -- COMMAND [ARGUMENT ...]",
+    )
+    gpu_run.add_argument("argv", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    gpu_run.set_defaults(handler=run_gpu_run)
+    gpu_release = gpu_commands.add_parser(
+        "release",
+        help="unload the local model and start containers an interrupted run left stopped",
+    )
+    gpu_release.set_defaults(handler=run_gpu_release)
     return parser
 
 

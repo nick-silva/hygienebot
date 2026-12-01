@@ -23,6 +23,7 @@ The last line turns on the hooks that scan each commit and push. This repository
 | `uv run mypy` | Type-checks in strict mode. |
 | `uv run hygienebot demo` | Runs the bot on the built-in sample team. |
 | `uv run hygienebot demo --check` | Boots the demo, checks every connection and exits. |
+| `uv run hygienebot gpu run -- COMMAND` | Runs a command that loads a local model, with the graphics card to itself. See [GPU guard](gpu-guard.md). |
 | `python scripts/public_guard.py --all --history` | Scans every tracked file and every commit, as CI does. |
 
 CI runs all of these on Linux and Windows, on the oldest and newest supported Python.
@@ -40,9 +41,10 @@ src/hygienebot/
   ports.py         the chat, tracker and model interfaces
   fakes/           in-memory stand-ins for the three ports
   scenarios/       scenario format, loader and built-in scenarios
+  gpuguard/        gives a local-model run the graphics card to itself
   services/        the one write path
   web/             server-rendered pages
-  cli.py           demo, doctor, new-key
+  cli.py           demo, doctor, new-key, gpu
 scripts/
   public_guard.py  the scanner behind the hooks and CI
 tests/             one test module per part
@@ -66,6 +68,10 @@ docs/              this documentation, the roadmap, decisions and the PRD
 **No token-shaped literals.** Not in code, tests, docs or commit messages, not even fake ones. Build samples at run time, as `tests/samples.py` does.
 
 **Docs move with code.** A change that alters behavior updates the quick start and the reference pages in the same commit, and adds a line to the changelog.
+
+**A local model runs through the guard.** Start anything that loads a local model with `uv run hygienebot gpu run -- COMMAND`, as [GPU guard](gpu-guard.md) describes. The ordinary test suite loads no model.
+
+**Tests stay off the machine's own settings.** A fixture in `tests/conftest.py` points every test at an empty settings folder and makes the real `docker` command unreachable, so a test can never find a developer's guard file and stop a real container.
 
 ## Dependencies
 

@@ -45,6 +45,26 @@ def _restore_process_wide_logging() -> Iterator[None]:
     threading.excepthook = thread_hook
 
 
+@pytest.fixture(autouse=True)
+def _no_machine_settings(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests never read this machine's settings folder, and never run Docker.
+
+    A developer's real GPU guard file names real containers. A test that found
+    it could stop them.
+    """
+    empty = tmp_path_factory.getbasetemp() / "no-machine-settings"
+    monkeypatch.setenv("APPDATA", str(empty))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(empty))
+    monkeypatch.delenv("HYGIENEBOT_GPU_GUARD_FILE", raising=False)
+
+    def no_docker(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a test tried to run the real docker command")
+
+    monkeypatch.setattr("hygienebot.gpuguard.containers._run_command", no_docker)
+
+
 @pytest.fixture
 def clock() -> FixedClock:
     return FixedClock(datetime(2026, 1, 5, 9, 0, tzinfo=UTC))

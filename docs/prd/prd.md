@@ -38,7 +38,7 @@ These decisions were settled by November 30, 2026, and positioning is a working 
 | 9. Test model | A local model through Ollama for all development and testing. The published product also accepts an API key for hosted models. | Decided |
 | 10. Commit reading | Through a GitHub connector in M5. An MCP server stays optional. | Decided |
 | 11. Competitor comparison | A simple comparison from public documentation at the v1.0 release. No hands-on trials of other products. | Decided |
-| 12. Sharing the GPU | The local-model test command refuses to run while the GPU is busy, and unloads the model when it ends. | Decided |
+| 12. Sharing the GPU | A local-model run gets the GPU to itself. Containers listed as sharing it are stopped first and started again afterwards, the run is refused while one of them is in the middle of a job, and the model is unloaded when the run ends. | Decided |
 | 13. Repository | Public from the first commit. Every commit is treated as public: keys live outside the repository, and commits, pushes and CI are scanned for secrets and personal details. | Decided |
 | 14. Documentation | A quick start, reference documentation and this document live in the repository and are updated with the code. | Decided |
 
@@ -713,7 +713,7 @@ One former free route is gone: [GitHub Models](https://docs.github.com/en/github
 
 **Model for testing.** All development and testing run on a local model, so they depend on no paid service. Hosted CI has no GPU, so it runs fakes and recorded model output, and the real-model evaluation is one command on the maintainer's machine. The published product also accepts an API key, checked against recorded responses.
 
-**Sharing the GPU.** The local-model test command refuses to run while the GPU is busy with another workload, and unloads the model when it ends. Everything else in the test suite uses fakes and recorded output and never touches the GPU.
+**Sharing the GPU.** A local-model run goes through one command that gives it the GPU to itself. The command stops the containers listed as sharing the GPU, unless one is in the middle of a job, in which case it refuses to start. When the run ends it unloads the model and starts those containers again. Everything else in the test suite uses fakes and recorded output and never touches the GPU. The [GPU guard](../gpu-guard.md) page has the details.
 
 **Personas in practice**
 

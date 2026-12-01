@@ -74,6 +74,8 @@ Decisions and their reasons, newest last. The [product requirements](prd/prd.md)
 
 **Why.** Two workloads competing for one GPU fail in ways that are hard to diagnose.
 
+D-020 later changed how the GPU is freed: by stopping the listed containers instead of only refusing to run.
+
 ## D-013 Public from the first commit
 
 *2026-11-30.* The repository is public from its first commit, and every commit is written to be read by a stranger. Keys live outside the repository. Commits, pushes and CI are scanned for secrets and personal details, and GitHub's push protection sits behind that.
@@ -115,3 +117,9 @@ Decisions and their reasons, newest last. The [product requirements](prd/prd.md)
 *2026-11-30.* When the guard cannot run, for example because its private-term list is unreadable, the commit or push is refused. A line too long to review, a binary file and a submodule are findings, not things to skip.
 
 **Why.** A check that silently does nothing looks exactly like a check that passed.
+
+## D-020 A local-model run stops the containers that share the GPU
+
+*2026-11-30.* This replaces the first half of D-012. Before a local-model run, the GPU guard fully stops the containers listed as sharing the GPU, and starts them again once the model has been unloaded. It refuses to start while one of them is in the middle of a job, and whenever it cannot confirm what a container is doing. Such runs go through one command, `hygienebot gpu run`.
+
+**Why.** Refusing to run whenever the GPU was in use left the shutting down, and the starting up again, to whoever was at the keyboard. A workload asked to free its memory can still hold some of it, and a stopped container holds none. The promise that matters is that the model and a listed container are never on the GPU together, so every unclear case is settled in that direction: refuse, or leave the container stopped and say so. Details are in [GPU guard](gpu-guard.md).

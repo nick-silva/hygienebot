@@ -48,6 +48,23 @@ def default_data_dir(env: Mapping[str, str] | None = None, platform: str | None 
     return root / APP_NAME
 
 
+def default_config_dir(env: Mapping[str, str] | None = None, platform: str | None = None) -> Path:
+    """Return the per-user folder for settings that describe this machine.
+
+    It is separate from the data directory on purpose: clearing an install's
+    data must not also remove a machine-wide safeguard such as the GPU guard.
+    """
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        base = env.get("APPDATA")
+        root = Path(base) if base else Path.home() / "AppData" / "Roaming"
+    else:
+        xdg = env.get("XDG_CONFIG_HOME")
+        root = Path(xdg) if xdg else Path.home() / ".config"
+    return root / APP_NAME
+
+
 def find_enclosing_repo(path: Path) -> Path | None:
     """Return the git work tree that contains `path`, or None."""
     current = path.resolve()

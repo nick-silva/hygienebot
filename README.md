@@ -69,6 +69,7 @@ Commercial products now ship a similar loop. This project is the open, self-host
 | [Architecture](docs/architecture.md) | See how the pieces fit, and what exists today |
 | [Security and keys](docs/security.md) | See how keys are kept out of this public repository |
 | [Scenarios](docs/scenarios.md) | Write a scenario: a small world with known answers |
+| [GPU guard](docs/gpu-guard.md) | Run a local model on a machine whose graphics card is shared |
 | [Development](docs/development.md) | Set up, run the checks and follow the conventions |
 | [Roadmap](docs/roadmap.md) | See the milestones and what is done |
 | [Decision log](docs/decisions.md) | See what was decided, and why |

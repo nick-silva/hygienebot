@@ -40,6 +40,12 @@ uv run pytest
 - The model never chooses a recipient and never writes to the tracker.
 - Prefer the standard library. A new dependency needs a reason in `docs/development.md`.
 
+## Local models
+
+- Start anything that loads a local model with `uv run hygienebot gpu run -- <command>`. `docs/gpu-guard.md` explains why.
+- If the guard refuses, report what it said and stop. Do not stop, start or pause a container by hand to make room, and do not call the model server around the guard.
+- The ordinary test suite loads no model and must stay that way.
+
 ## Docs move with code
 
 A change that alters behavior updates `docs/` and `CHANGELOG.md` in the same commit. A decision goes in `docs/decisions.md` as a new entry. A finished work package is ticked in `docs/roadmap.md`.

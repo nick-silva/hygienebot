@@ -65,6 +65,10 @@ Pages are rendered on the server with no JavaScript. Every response carries a co
 
 Sign-in and roles arrive with the setup wizard. Until then the web shell runs only in demo mode, where there is nothing private to protect.
 
+## The GPU guard
+
+A local model and another GPU workload cannot share one graphics card. The guard in `gpuguard/` stops the containers a person has listed, runs a command, unloads the model and starts the containers again, in that order. It talks to the `docker` command and to the model server's HTTP interface, uses only the standard library, and takes an operating-system lock so two guarded runs cannot overlap. When it cannot confirm something it refuses, or leaves a container stopped and says so. The [GPU guard](gpu-guard.md) page describes it.
+
 ## What comes next
 
 The remaining M0 work adds the real connectors (Slack over Socket Mode, a thin Jira Cloud client, and the model connector with a local model first), the setup wizard and a container image. The [roadmap](roadmap.md) lists every work package.

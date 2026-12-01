@@ -164,6 +164,7 @@ HARMLESS: list[str] = [
     'store.put("jira.api_token", "first-value-000000")',
     'env_var == "HYGIENEBOT_SLACK_BOT_TOKEN"',
     'path = "config/credentials-prod.json"',
+    'monkeypatch.setattr("package.module.helpers._private_function", stand_in)',
     "Use Basic authentication or a Bearer token.",
     "bot@example.com",
     "12345+someone@users.noreply.github.com",

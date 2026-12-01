@@ -20,3 +20,8 @@ Milestone M0 (skeleton), first part.
 - A guard that scans every commit, commit message, push and CI run for keys, email addresses, personal paths, workspace addresses and risky files, and refuses to pass when it cannot run.
 - A log redactor that removes secrets, credential-shaped text, email addresses and the home folder from logs, warnings and uncaught errors.
 - Documentation: quick start, architecture, security, scenarios, development guide, roadmap, decision log and the product requirements.
+- GPU guard: `hygienebot gpu run -- COMMAND` gives a local-model run the graphics card to itself. It stops the containers listed in a per-machine guard file, refuses while one is in the middle of a job, and afterwards unloads the model and starts them again. `hygienebot gpu status` shows what shares the card, and `hygienebot gpu release` finishes a run that was interrupted.
+
+### Fixed
+
+- The commit guard no longer mistakes a dotted name with a private member, such as a patch target in a test, for a secret.
