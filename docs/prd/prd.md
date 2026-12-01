@@ -575,7 +575,7 @@ Every arrow to a service starts inside the container, so nothing needs a public 
 | Web interface | FastAPI serving server-rendered pages, with htmx for interaction | One process and no JavaScript build |
 | Schemas | Pydantic models | One definition validates LLM output, API input and connector forms |
 | Storage | SQLite in WAL mode through SQLAlchemy, with Alembic migrations and FTS5 search | The same code can target Postgres later |
-| LLM | A small native client for the local model. Pydantic AI, with versions pinned, is the plan for hosted providers | Validated output across hosted and local models, with full control of the local one |
+| LLM | Small in-house adapters behind one model port: Ollama's own interface for a local model, the OpenAI-style interface for hosted ones, and Anthropic's SDK when that adapter is written | The bot makes one kind of call, a prompt in and schema-validated output back, which does not need a model framework |
 | Jobs | APScheduler 3 in the bot's process, with state in SQLite | No Redis and no queue service |
 | Tests | pytest, with fakes, recorded HTTP and an evaluation library | Fast, free and repeatable in CI |
 | Packaging | One Docker image and one volume | The whole install is two things |

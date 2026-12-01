@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from hygienebot.config import ENV_PREFIX, ConfigError
 from hygienebot.connectors.base import Connector, ConnectorSpec, Health
 from hygienebot.connectors.ollama import DEFAULT_BASE_URL, Gate, OllamaModel
+from hygienebot.connectors.openai_compatible import OPENAI_BASE_URL, OpenAICompatibleModel
 from hygienebot.connectors.registry import ConnectorRegistry
 from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
 from hygienebot.connectors.specs import SLACK_SPEC, LlmConfig
@@ -114,22 +115,47 @@ def local_model_gate(address: str, env: Env) -> Gate | None:
     return GuardGate(GpuGuard(config, guard_file_path(env).parent), env)
 
 
-def build_model(config: BaseModel, _secrets: Secrets, env: Env) -> Connector:
+GUARD_FILE_FIX = "Correct the GPU guard file. See docs/gpu-guard.md."
+
+
+def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
     assert isinstance(config, LlmConfig)  # noqa: S101 - the registry pairs kind and settings
-    if config.provider != "ollama":
+    key = secrets.get("api_key")
+    if config.provider == "ollama":
+        address = config.base_url or DEFAULT_BASE_URL
+    elif config.provider == "openai":
+        address = config.base_url or OPENAI_BASE_URL
+        if not key:
+            return Misconfigured(
+                "OpenAI needs an API key.",
+                f"Run `hygienebot connect llm`, or set {env_name('llm', 'api_key')}.",
+            )
+    elif config.provider == "openai_compatible":
+        if not config.base_url:
+            return Misconfigured(
+                "An OpenAI-compatible endpoint needs its address.",
+                f"Run `hygienebot connect llm`, or set {env_name('llm', 'base_url')}. "
+                f"The address usually ends in /v1.",
+            )
+        address = config.base_url
+    else:
         return Misconfigured(
-            f"The provider {config.provider} is not built yet. Today the bot can use a "
-            f"local model through Ollama.",
-            f"Set {env_name('llm', 'provider')} to ollama. Hosted providers arrive later "
-            f"in milestone M0.",
+            f"The provider {config.provider} is not built yet. Today the bot can use a local "
+            f"model through Ollama, OpenAI, or any OpenAI-compatible endpoint.",
+            f"Set {env_name('llm', 'provider')} to ollama, openai or openai_compatible.",
         )
-    address = config.base_url or DEFAULT_BASE_URL
+
     try:
         gate = local_model_gate(address, env)
     except ConfigError as error:
         # A guard file that cannot be read must stop local calls, not wave them through.
-        return Misconfigured(str(error), "Correct the GPU guard file. See docs/gpu-guard.md.")
-    return OllamaModel(config.model, base_url=address, gate=gate)
+        return Misconfigured(str(error), GUARD_FILE_FIX)
+    if config.provider == "ollama":
+        return OllamaModel(config.model, base_url=address, gate=gate)
+    provider = "OpenAI" if config.provider == "openai" else "an OpenAI-compatible endpoint"
+    return OpenAICompatibleModel(
+        config.model, base_url=address, api_key=key, provider=provider, gate=gate
+    )
 
 
 def build_slack(_config: BaseModel, secrets: Secrets, _env: Env) -> Connector:

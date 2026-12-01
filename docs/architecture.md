@@ -67,7 +67,7 @@ Sign-in and roles arrive with the setup wizard. Until then the web shell runs on
 
 ## The local model
 
-The first real connector calls a local model through Ollama's own HTTP interface. Each call passes a JSON schema that the server enforces while the model writes, and the reply is validated again before anything uses it. The connector's health check makes one such call and reports the speed and how much of the model is on the GPU. Until the setup wizard exists, its settings come from environment variables. [Connections](connections.md) has the details.
+The first real connector calls a local model through Ollama's own HTTP interface. Each call passes a JSON schema that the server enforces while the model writes, and the reply is validated again before anything uses it. The connector's health check makes one such call and reports the speed and how much of the model is on the GPU. A second adapter speaks the OpenAI-style interface, for OpenAI itself and for any endpoint compatible with it, hosted or local. Both adapters sit behind the same model port, so nothing else in the bot knows which one is in use. [Connections](connections.md) has the details.
 
 ## Saved connections
 

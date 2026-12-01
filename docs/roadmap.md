@@ -23,7 +23,7 @@ The bot starts, connects to all three services and says hello.
 - [ ] Slack connector: manifest generator, Socket Mode connection, test DM
 - [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata
 - [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
-- [ ] Model connector, hosted: API-key providers, each with a schema test call
+- [ ] Model connector, hosted: API-key providers, each with a schema test call. OpenAI and OpenAI-compatible endpoints are in; Anthropic and Google are still to come
 - [ ] Setup wizard: first-run setup code, the three connection steps, sign-in by Slack link
 - [x] GPU guard: a local-model run stops the listed containers that share the GPU, refuses while one is busy, then unloads the model and starts them again
 

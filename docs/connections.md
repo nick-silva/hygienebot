@@ -4,7 +4,7 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 
 | Connection | Today |
 | --- | --- |
-| Language model | A local model through [Ollama](https://ollama.com). Hosted providers with an API key come later in milestone M0. |
+| Language model | A local model through [Ollama](https://ollama.com), OpenAI with an API key, or any endpoint that speaks the OpenAI-style interface. Anthropic and Google are not built yet. |
 | Slack | Built from Slack's documentation and tested against a stand-in for its Web API. It has not been run against a real workspace yet, so expect rough edges. |
 | Jira Cloud | Not built yet. Demo mode uses a stand-in. |
 
@@ -26,7 +26,7 @@ You need Ollama running, and a model pulled into it.
 | --- | --- | --- |
 | `HYGIENEBOT_LLM_MODEL` | The model's name, as the model server lists it | None. Setting it is what connects the model. |
 | `HYGIENEBOT_LLM_BASE_URL` | The address of the model server | `http://127.0.0.1:11434` |
-| `HYGIENEBOT_LLM_PROVIDER` | `ollama`, the only provider built so far | `ollama` |
+| `HYGIENEBOT_LLM_PROVIDER` | `ollama` for a local model. See below for the others | `ollama` |
 
 Either run `uv run hygienebot connect llm` and answer its questions, or set the variables and ask the bot to check. In bash:
 
@@ -71,6 +71,23 @@ The connector uses Ollama's own interface and passes the required structure as a
 | It answered, but not in the requested structure | Choose a model that supports structured output. |
 | The model was not called, because of the GPU guard | Run the check through the guard, as below. |
 | The settings are not valid | The report names the setting. Correct it or add the one that is missing. |
+
+## A model with an API key
+
+Two more providers use the OpenAI-style chat completions interface.
+
+| Provider | What it needs |
+| --- | --- |
+| `openai` | A model name and an API key |
+| `openai_compatible` | A model name and the endpoint's address, which usually ends in `/v1`. A key only if the endpoint wants one |
+
+`uv run hygienebot connect llm` asks for each of these and hides the key. From the environment, the settings are `HYGIENEBOT_LLM_PROVIDER`, `HYGIENEBOT_LLM_MODEL` and `HYGIENEBOT_LLM_BASE_URL`, and the key is `HYGIENEBOT_LLM_API_KEY`.
+
+The check is the same one call that must come back in a fixed structure. The bot asks for strict structured output with a JSON schema, and treats an endpoint that cannot do that as unusable.
+
+**How far this has been tried.** The adapter was checked live against a local server that speaks the interface, and against scripted replies in the provider's documented shape. It has not been run against a paid hosted API. Calling one costs money and sends the text of the request to that provider.
+
+An endpoint on this machine is a local model as far as the graphics card is concerned, so the GPU guard applies to it too.
 
 ## When the graphics card is shared
 
@@ -175,4 +192,4 @@ The bot does not yet keep a Socket Mode connection open, read any channel or res
 
 ## What is sent to the model
 
-The check sends one fixed sentence that asks for the sum of two and two. Nothing about your team is sent, because nothing about your team exists in the bot yet. With a local model, nothing leaves the machine at all.
+The check sends one fixed sentence that asks for the sum of two and two. Nothing about your team is sent, because nothing about your team exists in the bot yet. With a local model, nothing leaves the machine at all. With a hosted provider, that one sentence goes to the provider.

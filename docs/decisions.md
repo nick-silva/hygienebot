@@ -141,3 +141,9 @@ D-020 later changed how the GPU is freed: by stopping the listed containers inst
 *2026-11-30.* The Slack connection uses Slack's Python SDK with its built-in synchronous clients, and runs each call on a worker thread. Bolt, which builds on the same SDK, joins when the bot starts handling events in milestone M1.
 
 **Why.** The SDK's asynchronous clients need a second HTTP library with compiled parts. Its synchronous ones need nothing beyond the SDK, which is pure Python, and the bot makes few Slack calls. Reconnecting Socket Mode is the part worth not writing in-house, and the SDK has it.
+
+## D-024 Hosted models through small adapters, not a model framework
+
+*2026-11-30.* This replaces the plan to use Pydantic AI. Each provider gets a small adapter behind the same model port. One adapter covers OpenAI and every endpoint that speaks the OpenAI-style interface. Anthropic will use its own SDK when that adapter is written.
+
+**Why.** The bot makes one kind of call: a prompt in, an answer held to a JSON schema out. It runs no agent loop and calls no tools, which is most of what a framework is for. An adapter for that one call is small, shows exactly what is sent, and adds no dependency for the OpenAI-style interface. The cost is owning each provider's quirks, such as a model that refuses a temperature setting.

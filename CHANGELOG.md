@@ -24,6 +24,7 @@ Milestone M0 (skeleton), first part.
 - A connector for a local model through Ollama. Setting `HYGIENEBOT_LLM_MODEL` connects it, and `hygienebot doctor` checks it with one call that must come back in a fixed structure, then reports how long the model took and how much of it is on the GPU.
 - Connection settings can come from environment variables named `HYGIENEBOT_<CONNECTION>_<SETTING>`, until the setup wizard exists.
 - On a machine with a GPU guard file, a local model is called only inside `hygienebot gpu run`.
+- Models with an API key: OpenAI, and any endpoint that speaks the OpenAI-style interface. The bot asks for strict structured output with a JSON schema. Checked live against a local server that speaks the interface, not yet against a paid hosted API.
 - The Slack connection, built from Slack's documentation and not yet run against a real workspace. `hygienebot slack manifest` prints the link and the manifest that create the Slack app. `hygienebot doctor` checks the bot token, the app's permissions and that Socket Mode can open. `hygienebot hello --to MEMBER_ID` sends a test message.
 - `hygienebot connect KIND` sets a connection up from the terminal. It hides each secret as it is pasted, saves it encrypted in the data directory, and runs the check. `hygienebot disconnect KIND` removes what was saved. A value from the environment wins over a saved one.
 - Secrets can come from environment variables, such as `HYGIENEBOT_SLACK_BOT_TOKEN`. Each one is hidden from every log line and report from the moment it is read.
