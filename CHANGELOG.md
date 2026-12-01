@@ -4,7 +4,11 @@ What changed, newest first. Dates are in UTC.
 
 ## Unreleased
 
-Milestone M0 (skeleton), first part.
+Nothing yet.
+
+## 0.1.0, 2026-12-01
+
+Milestone M0, the skeleton: the bot starts, connects to Slack, Jira and a model, and says hello.
 
 ### Added
 

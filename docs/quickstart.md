@@ -23,7 +23,7 @@ uv run hygienebot demo
 The bot prints a short report and starts a web page on your own machine. The version, platform and folder will differ on yours:
 
 ```text
-Hygiene Bot 0.0.1 (demo mode)
+Hygiene Bot 0.1.0 (demo mode)
 Python 3.14.0 on linux
 Data directory: /tmp/hygienebot-demo-k3v9x2ab (temporary, removed on exit)
 Database schema: 0001 (current)
