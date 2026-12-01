@@ -1,0 +1,117 @@
+# Decision log
+
+Decisions and their reasons, newest last. The [product requirements](prd/prd.md) give the full context. A decision is changed by adding a new entry, not by editing an old one.
+
+## D-001 One SQLite file, no database server
+
+*2026-11-30.* All state lives in one embedded SQLite file inside one data directory. It runs in the bot's own process.
+
+**Why.** Setup cost is the thing this project exists to remove, and a database server is setup cost. Plain files cannot give atomic updates for mutes, proposals and repeat prevention. SQLite gives transactions, queries and one unit to back up. Storage sits behind an interface, so a Postgres adapter can follow.
+
+## D-002 Python
+
+*2026-11-30.* The bot is written in Python 3.11 or newer.
+
+**Why.** The maintainer knows it best, and its language-model and evaluation tooling is the deepest. Server-rendered pages remove the one-language argument for TypeScript.
+
+## D-003 Standup drift ships first
+
+*2026-11-30.* The first real feature compares standup updates with ticket status. Standards checks, learning, insights and code signals follow.
+
+**Why.** Matching what someone said to the right ticket is the riskiest and most distinctive part. If it cannot reach its accuracy bar, the product changes shape, and it is better to learn that before building on top of it.
+
+## D-004 A dedicated bot account writes to Jira
+
+*2026-11-30.* The bot uses one account of its own, with an API token. Each change it applies carries a comment naming the person who accepted it. Per-user OAuth may be offered later as an option.
+
+**Why.** Three fields to set up and no app registration. Acting as each user would need every user to connect once, which is the wrong default for easy setup.
+
+## D-005 Team memory is open, and the owner can undo
+
+*2026-11-30.* Anyone on the team can add or change team-wide memory, and the change is active at once. The project owner is told of every change and can undo it in one click. The author is told when that happens.
+
+**Why.** Approval queues stall. Open editing with notice and undo keeps knowledge current while leaving the owner in control.
+
+## D-006 A simulated team is the test bed
+
+*2026-11-30.* The bot is tested on fictional teammates who post standups and work tickets in a free sandbox, with the correct answers written down in advance.
+
+**Why.** A simulated team costs nothing, runs in CI, doubles as a hands-on test bed, and makes accuracy measurable because the answers are known.
+
+## D-007 Positioning (working assumption)
+
+*2026-11-30.* The project is the open, self-hosted, measured version of a loop that vendors now ship.
+
+**Why.** The proposal loop itself is no longer new, so the project's contribution is what no product documents together: explicit standards, owner controls including mute, a record of outcomes, self-hosting on the team's own model, and published accuracy.
+
+## D-008 Persona accounts are created by hand
+
+*2026-11-30.* The sandbox's fictional teammates are real accounts in Slack and Jira, created once.
+
+**Why.** The bot routes by user identity. Messages posted under a custom name carry no user id, so they could not be routed to anyone.
+
+## D-009 A local model for development and testing
+
+*2026-11-30.* All development and testing run on a local model. The published product also accepts an API key for hosted providers.
+
+**Why.** Development and testing should not depend on a paid service. Prompts sized for a small local model also keep hosted use cheap. Hosted CI has no GPU, so it runs stand-ins and recorded model output.
+
+## D-010 Commits are read through a GitHub connector
+
+*2026-11-30.* Commit, pull-request and build signals arrive in milestone M5 through a polled GitHub connector. An MCP server stays optional.
+
+**Why.** Polling keeps the no-inbound-network rule and gives typed, testable reads.
+
+## D-011 Competitor comparison at v1.0, from public documentation
+
+*2026-11-30.* A simple feature comparison is written at the v1.0 release from public documentation. No hands-on trials of other products.
+
+**Why.** The priority is getting this product right.
+
+## D-012 A local-model run never shares the GPU
+
+*2026-11-30.* The local-model test command refuses to run while the GPU is busy, and unloads the model when it ends.
+
+**Why.** Two workloads competing for one GPU fail in ways that are hard to diagnose.
+
+## D-013 Public from the first commit
+
+*2026-11-30.* The repository is public from its first commit, and every commit is written to be read by a stranger. Keys live outside the repository. Commits, pushes and CI are scanned for secrets and personal details, and GitHub's push protection sits behind that.
+
+**Why.** A public history shows the process, which suits a demonstration. The cost is that a leak cannot be taken back, so the checks have to exist before the first commit, not after the first mistake. Details are in [Security and keys](security.md).
+
+## D-014 Documentation ships with the code
+
+*2026-11-30.* The quick start, the reference pages and the product requirements live in the repository and are updated with each change.
+
+**Why.** A reviewer should be able to run the project and understand it from the repository alone.
+
+## D-015 Apache-2.0
+
+*2026-11-30.* The project is licensed under Apache-2.0.
+
+**Why.** Permissive, widely understood, and it includes a patent grant.
+
+## D-016 Few dependencies, locked, with a cooldown
+
+*2026-11-30.* Dependencies are kept few, pinned in a lock file, and never resolved to a release younger than seven days. CI actions are pinned to a commit.
+
+**Why.** A widely used model-routing package was compromised on PyPI twice in 2026. A bot that holds a team's tokens should not be the next victim of a bad release.
+
+## D-017 The data directory never sits inside a repository
+
+*2026-11-30.* The data directory defaults to the per-user application data folder, and the bot refuses to start with one inside a git work tree. There is no override.
+
+**Why.** The data directory holds tokens. Making the mistake impossible is better than relying on an ignore file.
+
+## D-018 No token-shaped literals in the repository
+
+*2026-11-30.* Tests that need a credential-shaped string build it at run time from fragments. No complete token-shaped string appears in the repository, not even a fake one.
+
+**Why.** Scanners cannot tell a fake from a real one, and a habit of pasting fakes is how a real one slips through.
+
+## D-019 The guard fails closed
+
+*2026-11-30.* When the guard cannot run, for example because its private-term list is unreadable, the commit or push is refused. A line too long to review, a binary file and a submodule are findings, not things to skip.
+
+**Why.** A check that silently does nothing looks exactly like a check that passed.

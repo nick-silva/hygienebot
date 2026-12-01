@@ -1,0 +1,70 @@
+# Architecture
+
+The bot is designed as one process: a chat connection, a web server, a scheduler and a detection engine, sharing one data directory. Today the data layer, the connection framework, the stand-ins and the web shell exist. The scheduler, the detection engine and the real connections do not yet. This page describes what exists, and the full design is in the [product requirements](prd/prd.md).
+
+## What exists today
+
+```mermaid
+flowchart TB
+    cli["Command line<br/>demo, doctor, new-key"] --> runtime
+    web["Web shell<br/>Connections, Demo team, /healthz"] --> runtime
+    runtime["Runtime<br/>opens everything in order"] --> services["Services<br/>the one write path"]
+    services --> datahome[("Data home<br/>SQLite file, snapshots, secret key")]
+    services --> connectors["Connectors<br/>declaration and health check"]
+    connectors --> ports["Ports<br/>chat, tracker, model"]
+    ports --> fakes["Stand-ins<br/>in-memory chat, tracker, model"]
+    scenarios["Scenarios<br/>known answers"] --> fakes
+```
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Settings | `src/hygienebot/config.py` | Reads the environment, picks the data directory, and refuses one inside a git work tree. |
+| Data home | `src/hygienebot/datahome/` | One directory holding the SQLite file, snapshots and the secret key. Migrations run at start-up, and an existing database is snapshotted before it is migrated. |
+| Secret store | `src/hygienebot/datahome/secrets.py` | Encrypts tokens before they reach the database. The key comes from an environment variable or a key file in the data directory. |
+| Redaction | `src/hygienebot/redaction.py` | Removes known secrets and credential-shaped text from logs and command output. |
+| Connectors | `src/hygienebot/connectors/` | Each connector declares its category, whether it is required, how it authenticates, its settings, its secrets, what it provides and what that unlocks. Each can check its own health. |
+| Ports | `src/hygienebot/ports.py` | The interfaces the bot's logic depends on: chat, tracker and model. |
+| Stand-ins | `src/hygienebot/fakes/` | In-memory implementations of the ports, used by tests and demo mode. |
+| Scenarios | `src/hygienebot/scenarios/` | Files that describe a small world and the proposals a correct bot would make. |
+| Services | `src/hygienebot/services/` | The only code that changes stored state. |
+| Web shell | `src/hygienebot/web/` | Server-rendered pages with strict security headers. |
+| Command line | `src/hygienebot/cli.py` | `demo`, `doctor` and `new-key`. |
+
+## Rules the code follows
+
+**One data directory.** The database, snapshots and the secret key live under one path. The code never writes anywhere else. A deploy replaces code and leaves this directory alone, so nothing the team has taught the bot is lost in an upgrade.
+
+**One write path.** The web pages, the command line and, later, the chat handlers all change state through the same services, and secrets through the secret store. Nothing else writes to the database, so there is no second copy of anything to reconcile.
+
+**Append history.** The `events` table is an append-only record of what happened, by whom and when. Today it records connection checks. Later milestones add every knowledge edit and every proposal, and build undo, audit and insights on it.
+
+**Ports, not services.** Detection and routing will talk to the chat, tracker and model ports, never to Slack or Jira directly. A real connector and its stand-in implement the same port, so one scenario can drive a unit test, the demo and a live sandbox.
+
+**Health checks say how to fix things.** A check returns a status, one plain sentence, and the fix when there is one. A check that crashes is reported as failing without repeating the error text, which could quote something sensitive.
+
+**Time is a dependency.** Code asks a clock for the time. Tests set and advance it, so staleness and expiry rules run without waiting.
+
+**The model is never trusted.** A model call returns output validated against a schema or raises an error. The model will never choose who receives a message and never write to the tracker.
+
+## Storage
+
+One SQLite file in write-ahead-logging mode, through SQLAlchemy, with Alembic migrations. A test compares the migrations with the models, so a schema change cannot ship without its migration.
+
+| Table | Holds |
+| --- | --- |
+| `meta` | Small facts about the install |
+| `connections` | Each connection's settings and the result of its last health check |
+| `secrets` | Encrypted tokens and keys |
+| `events` | Append-only history |
+
+Datetimes are stored in UTC and always come back timezone-aware. A naive datetime is refused.
+
+## The web shell
+
+Pages are rendered on the server with no JavaScript. Every response carries a content security policy that allows resources only from the bot itself, and headers that forbid framing and sniffing. The Host header is checked against an allow-list, and a form post from another site is refused. The interface binds to `127.0.0.1` unless told otherwise.
+
+Sign-in and roles arrive with the setup wizard. Until then the web shell runs only in demo mode, where there is nothing private to protect.
+
+## What comes next
+
+The remaining M0 work adds the real connectors (Slack over Socket Mode, a thin Jira Cloud client, and the model connector with a local model first), the setup wizard and a container image. The [roadmap](roadmap.md) lists every work package.
