@@ -49,6 +49,19 @@ jobs:
         run: |
           "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --exit-code 1 .
 
+  container:
+    name: Container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --tag hygienebot:ci .
+      - name: The demo starts inside it, as an ordinary user on a read-only file system
+        run: docker run --rm --read-only --tmpfs /tmp --cap-drop ALL hygienebot:ci demo --check
+
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}

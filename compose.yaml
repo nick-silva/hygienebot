@@ -1,0 +1,21 @@
+# One container and one volume. Open http://localhost:8321 once it is up.
+services:
+  hygienebot:
+    build: .
+    image: hygienebot:local
+    restart: unless-stopped
+    ports:
+      # This machine only. The web interface has no sign-in yet.
+      - "127.0.0.1:8321:8321"
+    volumes:
+      - hygienebot-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  hygienebot-data:

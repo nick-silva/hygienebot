@@ -136,7 +136,9 @@ def run_demo(args: argparse.Namespace) -> int:
             from hygienebot.web import create_app
 
             say()
-            say(f"Open http://{settings.host}:{settings.port} to look around. Ctrl+C stops it.")
+            # Listening on every address, as in a container, is reached as localhost.
+            shown = "localhost" if settings.host == "0.0.0.0" else settings.host  # noqa: S104
+            say(f"Open http://{shown}:{settings.port} to look around. Ctrl+C stops it.")
             uvicorn.run(
                 create_app(runtime), host=settings.host, port=settings.port, log_config=None
             )

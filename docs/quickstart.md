@@ -64,6 +64,18 @@ In demo mode all three are stand-ins held in memory. They behave like the real s
 
 The bot does not produce the expected answers yet. Detection arrives in milestone M1. What the demo shows today is the foundation: the data directory, migrations, the connection framework, health checks and the scenario format. Encrypted secret storage is built and tested too, though demo mode has no secrets to store.
 
+## In a container
+
+With Docker, nothing else needs installing:
+
+```sh
+docker compose up --build
+```
+
+Then open <http://localhost:8321>. The Compose file publishes the page to this machine only, because the web interface has no sign-in yet. Everything the bot remembers lives in one volume, mounted at `/data`.
+
+Today the container runs the demo. Its connections to real services are set up with environment variables, as [Connections](connections.md) describes, and a long-running mode for them arrives with milestone M1. The [GPU guard](gpu-guard.md) does not work from inside a container.
+
 ## Other commands
 
 | Command | What it does |

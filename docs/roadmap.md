@@ -19,7 +19,7 @@ The bot starts, connects to all three services and says hello.
 - [x] Test foundations: in-memory stand-ins for Slack, Jira and the model, and scenario file format v0
 - [x] Demo mode v0: boots on stand-ins and one seed scenario, with no credentials
 - [x] Documentation: quick start, reference pages and the published product requirements
-- [ ] Container: one Docker image, one data volume, a Compose file
+- [x] Container: one Docker image, one data volume, a Compose file
 - [ ] Slack connector: manifest generator, Socket Mode connection, test DM
 - [ ] Jira connector: thin client with login check, project list, issue read, search and transition metadata. Built, and waiting for its first run against a real site
 - [x] Model connector, local: a model through Ollama, with a schema test call and a GPU guard check before every call
