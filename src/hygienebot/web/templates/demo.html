@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Demo team · Hygiene Bot{% endblock %}
+{% block content %}
+<h1>{{ scenario.team.name }}</h1>
+<p class="lead">{{ scenario.title }}</p>
+<p>{{ scenario.summary }}</p>
+
+<section aria-labelledby="said">
+  <h2 id="said">What the team said in #{{ scenario.team.channel }}</h2>
+  <ul class="messages">
+    {% for message in messages %}
+    <li><strong>{{ names[message.author_id] }}</strong><p>{{ message.text }}</p></li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section aria-labelledby="tracker">
+  <h2 id="tracker">What the tracker shows</h2>
+  <table>
+    <thead>
+      <tr><th scope="col">Issue</th><th scope="col">Type</th><th scope="col">Summary</th><th scope="col">Status</th><th scope="col">Assignee</th></tr>
+    </thead>
+    <tbody>
+      {% for issue in issues %}
+      <tr>
+        <th scope="row">{{ issue.key }}</th>
+        <td>{{ issue.type }}</td>
+        <td>{{ issue.summary }}</td>
+        <td>{{ issue.status }}</td>
+        <td>{{ names[issue.assignee_id] if issue.assignee_id else "Unassigned" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="answers">
+  <h2 id="answers">The answers this scenario expects</h2>
+  <p>
+    Every scenario states up front what a correct bot would propose, so each run can be scored.
+    The bot does not produce these yet: detection arrives in the next milestone.
+  </p>
+  <ul class="answers">
+    {% for proposal in scenario.expected.proposals %}
+    <li>
+      Ask <strong>{{ names[proposal.to] }}</strong> to move <strong>{{ proposal.issue }}</strong>
+      from {{ proposal.change.from_ }} to {{ proposal.change.to }},
+      because they said: <q>{{ proposal.evidence }}</q>
+    </li>
+    {% endfor %}
+    {% for key in scenario.expected.quiet %}
+    <li>Say nothing about <strong>{{ key }}</strong>: what was said matches the tracker.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section aria-labelledby="sent">
+  <h2 id="sent">What the bot has sent</h2>
+  {% if outbox %}
+  <ul class="messages">
+    {% for sent in outbox %}
+    <li><strong>Direct message to {{ names[sent.to_user_id] }}</strong><p>{{ sent.text }}</p></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>Nothing yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

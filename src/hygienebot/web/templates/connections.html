@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Connections · Hygiene Bot{% endblock %}
+{% block content %}
+<h1>Connections</h1>
+{% if required_working == required_total %}
+<p class="lead">All {{ required_total }} required connections work.</p>
+{% else %}
+<p class="lead">{{ required_working }} of {{ required_total }} required connections work.</p>
+{% endif %}
+
+<ul class="cards">
+  {% for connection in connections %}
+  <li class="card" id="connection-{{ connection.kind }}">
+    <div class="card-head">
+      <h2>{{ connection.title }}</h2>
+      <span class="tag">{{ "Required" if connection.required else "Optional" }}</span>
+      <span class="pill pill-{{ connection.status.value }}">{{ labels[connection.status] }}</span>
+    </div>
+    <p class="summary">{{ connection.summary }}</p>
+    {% if connection.fix %}
+    <p class="fix"><strong>How to fix it:</strong> {{ connection.fix }}</p>
+    {% endif %}
+    <p class="unlocks"><strong>Unlocks:</strong> {{ connection.unlocks }}</p>
+    <dl class="facts">
+      <div><dt>Last checked</dt><dd>{{ connection.last_checked_at | when }}</dd></div>
+      <div><dt>Last success</dt><dd>{{ connection.last_ok_at | when }}</dd></div>
+    </dl>
+    <form method="post" action="/connections/{{ connection.kind }}/test">
+      <button type="submit">Test {{ connection.title }}</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

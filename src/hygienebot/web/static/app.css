@@ -1,0 +1,268 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1c1d1f;
+  --muted: #5d6066;
+  --border: #dcdcd7;
+  --accent: #1f5fbf;
+  --ok-bg: #e2f3e6;
+  --ok-text: #14602b;
+  --fail-bg: #fbe5e2;
+  --fail-text: #9a2318;
+  --idle-bg: #ececea;
+  --idle-text: #4a4d52;
+  --demo-bg: #fff3d6;
+  --demo-text: #6b4a00;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181a;
+    --surface: #212326;
+    --text: #ececec;
+    --muted: #a3a7ad;
+    --border: #36393e;
+    --accent: #8ab4f8;
+    --ok-bg: #173a22;
+    --ok-text: #9be2ad;
+    --fail-bg: #4a1c17;
+    --fail-text: #ffb4a9;
+    --idle-bg: #2d3034;
+    --idle-text: #c5c8cd;
+    --demo-bg: #4a3a0c;
+    --demo-text: #ffe29a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+
+nav a {
+  text-decoration: none;
+  padding: 0.25rem 0;
+}
+
+nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom: 2px solid var(--accent);
+}
+
+.banner {
+  margin: 0;
+  padding: 0.6rem 1.25rem;
+  background: var(--demo-bg);
+  color: var(--demo-text);
+}
+
+main {
+  max-width: 54rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+section {
+  margin-top: 2rem;
+}
+
+section > h2 {
+  margin-bottom: 0.5rem;
+}
+
+.lead {
+  margin-top: 0;
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+
+.cards,
+.messages,
+.answers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card,
+.messages li,
+.answers li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  margin-bottom: 0.9rem;
+}
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.card-head h2 {
+  margin-right: auto;
+}
+
+.messages p {
+  margin: 0.2rem 0 0;
+}
+
+.tag {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pill {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill-ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.pill-failing {
+  background: var(--fail-bg);
+  color: var(--fail-text);
+}
+
+.pill-not_configured {
+  background: var(--idle-bg);
+  color: var(--idle-text);
+}
+
+.pill-demo {
+  background: var(--demo-bg);
+  color: var(--demo-text);
+}
+
+.summary {
+  margin: 0.6rem 0 0.4rem;
+}
+
+.fix {
+  margin: 0.4rem 0;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid var(--fail-text);
+  background: var(--fail-bg);
+  color: var(--fail-text);
+}
+
+.unlocks {
+  margin: 0.4rem 0;
+  color: var(--muted);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 2rem;
+  margin: 0.6rem 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.facts div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.facts dt::after {
+  content: ":";
+}
+
+.facts dd {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover,
+button:focus-visible {
+  border-color: var(--accent);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+th,
+td {
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+thead th {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+footer {
+  padding: 1rem 1.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
+}

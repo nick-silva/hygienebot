@@ -11,7 +11,9 @@ import pytest
 
 from hygienebot.clock import FixedClock
 from hygienebot.config import Settings
+from hygienebot.demo import open_demo_runtime
 from hygienebot.redaction import REDACTOR
+from hygienebot.runtime import Runtime
 
 
 @pytest.fixture
@@ -51,3 +53,12 @@ def clock() -> FixedClock:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(data_dir=tmp_path / "data")
+
+
+@pytest.fixture
+def demo_runtime(settings: Settings, clock: FixedClock) -> Iterator[Runtime]:
+    runtime = open_demo_runtime(settings, clock=clock)
+    try:
+        yield runtime
+    finally:
+        runtime.close()

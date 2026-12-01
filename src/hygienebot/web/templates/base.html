@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Hygiene Bot{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/connections">Hygiene Bot</a>
+    <nav aria-label="Main">
+      <a href="/connections"{% if page == "connections" %} aria-current="page"{% endif %}>Connections</a>
+      {% if demo %}<a href="/demo"{% if page == "demo" %} aria-current="page"{% endif %}>Demo team</a>{% endif %}
+    </nav>
+    {% if demo %}<span class="pill pill-demo">Demo mode</span>{% endif %}
+  </header>
+  {% if demo %}
+  <p class="banner">
+    Demo mode. Slack, Jira and the model are built-in stand-ins.
+    Nothing leaves this machine, and nothing is kept when you stop the bot.
+  </p>
+  {% endif %}
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>Hygiene Bot {{ version }}</footer>
+</body>
+</html>
