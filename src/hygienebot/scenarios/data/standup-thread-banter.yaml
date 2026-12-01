@@ -1,0 +1,88 @@
+format: 0
+id: standup-thread-banter
+title: A standup thread full of chatter, with one real update in it
+summary: >-
+  Priya reports that ATL-12 is done. The rest of the thread is the team
+  talking: congratulations, a question, a joke, a plan that depends on
+  someone else's ticket, and a complaint. Several of those messages name a
+  ticket and use words like "done", but none of them is a status update. A
+  correct bot asks Priya to confirm one change and says nothing else.
+
+team:
+  name: Atlas team
+  workspace: Example Workspace
+  channel: standup
+  members:
+    - {id: you, name: You, role: project_owner, viewer: true}
+    - {id: priya, name: Priya, role: engineer}
+    - {id: sam, name: Sam, role: engineer}
+    - {id: dana, name: Dana, role: engineer}
+
+tracker:
+  project: {key: ATL, name: Atlas}
+  workflow:
+    To Do: [In Progress]
+    In Progress: [In Review, Done, To Do]
+    In Review: [Done, In Progress]
+    Done: [In Progress]
+  issues:
+    - key: ATL-12
+      type: Story
+      summary: Retry failed imports automatically
+      status: In Progress
+      assignee: priya
+    - key: ATL-15
+      type: Story
+      summary: Show import progress on the admin page
+      status: In Progress
+      assignee: sam
+    - key: ATL-18
+      type: Bug
+      summary: Importer drops rows that have an empty date
+      status: To Do
+      assignee: dana
+    - key: ATL-21
+      type: Task
+      summary: Write the import runbook
+      status: To Do
+      assignee: sam
+
+chat:
+  messages:
+    - author: priya
+      text: >-
+        Morning! ATL-12 is done and merged, finally. Retries work on staging.
+    - author: sam
+      text: >-
+        Nice one Priya, great that ATL-12 is done. That one was painful.
+    - author: dana
+      text: >-
+        Does ATL-12 being done mean we can turn retries on for the big customer?
+    - author: priya
+      text: >-
+        Yes, should be fine. I'd wait until Sam's progress bar lands though,
+        so support can see what is happening.
+    - author: sam
+      text: >-
+        Ha, ATL-15 is done in my dreams. In real life I'm still fighting the
+        websocket. Nothing new to report on it.
+    - author: dana
+      text: >-
+        Once ATL-15 is done I can start ATL-18, it needs the same admin page.
+        Until then I'm on support rota.
+    - author: sam
+      text: >-
+        Is anyone else getting the VPN dropping every hour? Also I have not
+        started ATL-21, the runbook, and won't this week.
+    - author: priya
+      text: >-
+        Same VPN problem here. Coffee later?
+
+expected:
+  proposals:
+    - issue: ATL-12
+      gap: status_drift
+      to: priya
+      change: {field: status, from: In Progress, to: Done}
+      evidence: ATL-12 is done and merged
+  quiet: [ATL-15, ATL-18, ATL-21]

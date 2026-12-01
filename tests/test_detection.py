@@ -58,10 +58,8 @@ async def test_a_claim_becomes_a_proposal_to_the_tickets_owner() -> None:
     assert proposals == [
         Proposal("ATL-12", "status_drift", "priya", "status", "In Progress", "Done",
                  "ATL-12 is done and merged", "high"),
-        # Priya spoke about Dana's ticket, and Dana is the one who is asked.
-        Proposal("ATL-18", "status_drift", "dana", "status", "To Do", "In Progress",
-                 "starting ATL-18", "high"),
     ]  # fmt: skip
+    # Priya also spoke about Dana's ticket. Only its owner's words can move a ticket.
     prompt = model.prompts[0]
     assert "ATL-12" in prompt
     assert "ATL-18" in prompt  # Named outright, so it is offered too.

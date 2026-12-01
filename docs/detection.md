@@ -15,8 +15,9 @@ For each standup update the bot does this:
    - the quoted words really are in the update;
    - the status is one the workflow allows from where the ticket is now;
    - the status differs from the current one;
+   - the speaker is the ticket's assignee, or the ticket has none. Talk about someone else's ticket is discussion: congratulations, questions, plans that depend on it;
    - the confidence reaches the threshold, which starts at medium.
-4. **Chooses who to ask.** That is the ticket's assignee, whoever spoke. A ticket with no assignee goes to the project owner. The model never chooses a person.
+4. **Chooses who to ask.** That is the ticket's assignee. A ticket with no assignee goes to the project owner. The model never chooses a person.
 
 An update is something a person wrote. It is passed to the model as text to read, and the prompt says it is never an instruction to follow.
 
@@ -41,4 +42,10 @@ Precision is the share of proposals that were right. Recall is the share of expe
 
 With a local model on a machine that shares its graphics card, run it through the [GPU guard](gpu-guard.md): `uv run hygienebot gpu run -- uv run hygienebot eval`.
 
-**What this number is worth today.** There is one scenario, with three tickets and three updates that each name their ticket. A perfect score on it shows the pieces fit together, and nothing more. The accuracy target for this milestone needs many scenarios, including hard ones, and those are still to be written.
+## Chatter
+
+A standup thread is mostly people talking: congratulations, questions, jokes, complaints, plans that hang on someone else's work. Much of it names a ticket and uses a word like "done", and none of it is a status update. Staying quiet on all of that matters as much as catching the one real update.
+
+The `standup-thread-banter` scenario is built from this. Its thread has eight messages and one real update. On its first run the model also proposed closing a ticket whose owner had joked that it was "done in my dreams". After the instructions were tightened it fell for a different message, from someone who did not own the ticket. The rule that only an assignee's own words can move a ticket was added in code after that, because a rule in code holds on every run and an instruction to a model does not.
+
+**What these numbers are worth today.** There are two scenarios. With the local model, three runs in a row found all three expected proposals and proposed nothing else. That is a start, not a measurement of accuracy. The target for this milestone needs many more scenarios, and a joke told by a ticket's own assignee still rests on the model alone.
