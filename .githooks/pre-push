@@ -1,0 +1,33 @@
+#!/bin/sh
+# Last local check before anything becomes public. For everything about to be
+# pushed, scan each new commit (its changes, message and emails), every file as
+# it stands in the pushed commit, and the messages of annotated tags.
+set -e
+root=$(git rev-parse --show-toplevel)
+. "$root/.githooks/_python.sh"
+
+remote="$1"
+zero=0000000000000000000000000000000000000000
+commits=""
+trees=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue
+    if [ "$remote_sha" = "$zero" ]; then
+        # New on this remote. Compare against this remote only: commits that
+        # another remote already has are still new here.
+        range=$(git rev-list "$local_sha" --not --remotes="$remote")
+    else
+        range=$(git rev-list "$remote_sha..$local_sha")
+    fi
+    commits="$commits $range"
+    trees="$trees $local_sha"
+done
+
+[ -z "$trees" ] && exit 0
+# shellcheck disable=SC2086
+"$PY" "$root/scripts/public_guard.py" --commits $commits --tree $trees --tags
+
+# A second opinion when gitleaks is installed. CI runs it either way.
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --redact --no-banner --exit-code 1 "$root"
+fi

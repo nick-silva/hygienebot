@@ -1,0 +1,60 @@
+# This repository is public. Nothing that holds a secret or personal data belongs
+# in it. The bot keeps its data outside the repository; these rules are a backstop.
+
+# Bot data, wherever someone points it
+/data/
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+secret.key
+snapshots/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+.netrc
+.pypirc
+secrets.json
+secrets.yaml
+secrets.yml
+secrets.toml
+credentials*.json
+token*.json
+
+# Captures that can carry tokens
+*.har
+*.pcap
+*.pcapng
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Editors and local agent settings
+.idea/
+.vscode/
+.claude/settings.local.json
+.cursor/
+.DS_Store
+Thumbs.db
+desktop.ini

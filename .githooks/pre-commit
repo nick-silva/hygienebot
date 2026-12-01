@@ -1,0 +1,7 @@
+#!/bin/sh
+# This repository is public. Block secrets, personal details and risky files
+# before they are committed. See docs/security.md.
+set -e
+root=$(git rev-parse --show-toplevel)
+. "$root/.githooks/_python.sh"
+exec "$PY" "$root/scripts/public_guard.py" --staged --identity

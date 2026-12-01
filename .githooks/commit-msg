@@ -1,0 +1,6 @@
+#!/bin/sh
+# Commit messages are public too: scan the message itself.
+set -e
+root=$(git rev-parse --show-toplevel)
+. "$root/.githooks/_python.sh"
+exec "$PY" "$root/scripts/public_guard.py" --message "$1"
