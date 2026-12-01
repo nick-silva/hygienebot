@@ -2,7 +2,7 @@
 
 This gets the bot running in demo mode in about two minutes. Demo mode uses a built-in sample team, so you need no Slack workspace, no Jira site, no model and no keys.
 
-Connecting Jira is not available yet. It arrives with the rest of milestone M0 (see the [roadmap](roadmap.md)). A local model and Slack can be connected today, as [Connections](connections.md) describes. The Slack connection has not been run against a real workspace yet.
+Connecting Jira is not available yet. It arrives with the rest of milestone M0 (see the [roadmap](roadmap.md)). A local model and Slack can be connected today, as [Connections](connections.md) describes.
 
 ## 1. Install
 

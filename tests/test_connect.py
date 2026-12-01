@@ -17,7 +17,7 @@ from hygienebot.connectors.slack import SlackChat
 from hygienebot.datahome.models import EventRow
 from hygienebot.datahome.paths import DataHome
 from hygienebot.runtime import open_runtime
-from tests.slackstub import APP_ENV, APP_TOKEN, BOT_ENV, BOT_TOKEN, FakeSlack
+from tests.slackstub import APP_ENV, APP_TOKEN, BOT_ENV, BOT_TOKEN, FakeSlack, ask_for_a_socket
 from tests.test_ollama import MODEL, stub_model_server
 from tests.webstub import serving, serving_full
 
@@ -60,6 +60,7 @@ def slack_api(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeSlack]:
     fake = FakeSlack()
     with serving_full(fake) as address:
         monkeypatch.setattr(slack_module, "SLACK_API", f"{address}/api/")
+        monkeypatch.setattr(slack_module, "open_socket_once", ask_for_a_socket)
         yield fake
 
 

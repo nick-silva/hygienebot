@@ -37,6 +37,7 @@ def _restore_process_wide_logging() -> Iterator[None]:
     handlers, level = root.handlers[:], root.level
     alembic_level = logging.getLogger("alembic").level
     http_level = logging.getLogger("httpx2").level
+    slack_level = logging.getLogger("slack_sdk").level
     hook, thread_hook = sys.excepthook, threading.excepthook
     yield
     logging.captureWarnings(False)
@@ -44,6 +45,7 @@ def _restore_process_wide_logging() -> Iterator[None]:
     root.setLevel(level)
     logging.getLogger("alembic").setLevel(alembic_level)
     logging.getLogger("httpx2").setLevel(http_level)
+    logging.getLogger("slack_sdk").setLevel(slack_level)
     sys.excepthook = hook
     threading.excepthook = thread_hook
 
@@ -52,21 +54,27 @@ def _restore_process_wide_logging() -> Iterator[None]:
 def _no_machine_settings(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tests never read this machine's settings or data folders, and never run Docker.
+    """Tests never read this machine's settings or data folders, never run Docker,
+    and never open a real connection to Slack.
 
-    A developer's real GPU guard file names real containers. A test that found
-    it could stop them.
+    A developer's real GPU guard file names real containers, and a real data
+    folder can hold working tokens for a real workspace. A test that found
+    either could stop a container or message real people.
     """
     empty = tmp_path_factory.getbasetemp() / "no-machine-settings"
     for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(empty))
     # The variables above are not enough: code that is handed its own environment
     # mapping falls back to the real home folder when the mapping lacks them. So
-    # the guard file's default place is pinned as well. Only a test that names a
-    # file of its own, through HYGIENEBOT_GPU_GUARD_FILE, reads a guard file.
+    # both default places are pinned as well. Only a test that names a folder or
+    # a file of its own reads one.
     monkeypatch.setattr(
         "hygienebot.gpuguard.settings.default_config_dir",
         lambda _env=None: empty / "hygienebot",
+    )
+    monkeypatch.setattr(
+        "hygienebot.config.default_data_dir",
+        lambda _env=None, _platform=None: empty / "hygienebot-data",
     )
     # Nor do settings from the developer's shell, such as a real model connection.
     for name in [name for name in os.environ if name.startswith("HYGIENEBOT_")]:
@@ -76,6 +84,12 @@ def _no_machine_settings(
         raise AssertionError("a test tried to run the real docker command")
 
     monkeypatch.setattr("hygienebot.gpuguard.containers._run_command", no_docker)
+
+    def no_slack_socket(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a test tried to open a real Socket Mode connection")
+
+    # A test that needs the Socket Mode step puts a stand-in here itself.
+    monkeypatch.setattr("hygienebot.connectors.slack.open_socket_once", no_slack_socket)
 
 
 @pytest.fixture

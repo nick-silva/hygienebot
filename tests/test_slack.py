@@ -1,7 +1,7 @@
 """The Slack connection, against a stand-in for Slack's Web API.
 
-The replies follow the examples in Slack's method reference. Nothing here has
-been run against a real workspace.
+The replies follow the examples in Slack's method reference, and the fields
+were compared with what a real workspace sends. These tests never reach Slack.
 """
 
 from __future__ import annotations
@@ -11,10 +11,12 @@ import urllib.error
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, ClassVar
 from urllib.parse import unquote
 
 import pytest
 import yaml
+from slack_sdk import WebClient
 from sqlalchemy import select
 
 from hygienebot import cli
@@ -23,7 +25,12 @@ from hygienebot.connectors import slack as slack_module
 from hygienebot.connectors.base import HealthStatus
 from hygienebot.connectors.factory import Misconfigured, connectors_from_env
 from hygienebot.connectors.registry import default_registry
-from hygienebot.connectors.slack import SlackChat, granted_scopes
+from hygienebot.connectors.slack import (
+    SlackChat,
+    SocketNotGreeted,
+    granted_scopes,
+    open_socket_once,
+)
 from hygienebot.connectors.slack_manifest import (
     BOT_SCOPES,
     CREATE_APP_ADDRESS,
@@ -35,7 +42,15 @@ from hygienebot.datahome.models import EventRow
 from hygienebot.ports import ChatIdentity, PortError
 from hygienebot.redaction import redact
 from hygienebot.runtime import open_runtime
-from tests.slackstub import APP_ENV, APP_TOKEN, BOT_ENV, BOT_TOKEN, MEMBER, FakeSlack
+from tests.slackstub import (
+    APP_ENV,
+    APP_TOKEN,
+    BOT_ENV,
+    BOT_TOKEN,
+    MEMBER,
+    FakeSlack,
+    ask_for_a_socket,
+)
 from tests.webstub import serving_full
 
 pytestmark = pytest.mark.anyio
@@ -45,7 +60,12 @@ pytestmark = pytest.mark.anyio
 def slack() -> Iterator[tuple[FakeSlack, SlackChat]]:
     fake = FakeSlack()
     with serving_full(fake) as address:
-        yield fake, SlackChat(BOT_TOKEN, APP_TOKEN, base_url=f"{address}/api/")
+        yield (
+            fake,
+            SlackChat(
+                BOT_TOKEN, APP_TOKEN, base_url=f"{address}/api/", open_socket=ask_for_a_socket
+            ),
+        )
 
 
 # --- the manifest -------------------------------------------------------------
@@ -113,7 +133,7 @@ async def test_a_healthy_connection_proves_both_tokens(
     health = await chat.check()
 
     assert health.status is HealthStatus.OK
-    assert health.summary == ("Connected to Acme Sandbox as hygienebot. Socket Mode is available.")
+    assert health.summary == "Connected to Acme Sandbox as hygienebot. Socket Mode connects."
     # The second call carries the app-level token, not the bot token.
     assert fake.calls == [
         ("auth.test", BOT_TOKEN, {}),
@@ -174,7 +194,7 @@ async def test_an_app_token_slack_refuses_points_at_socket_mode(
     health = await chat.check()
 
     assert health.status is HealthStatus.FAILING
-    assert health.summary.startswith("The bot token works, but Slack would not open Socket Mode.")
+    assert health.summary.startswith("The bot token works, but Socket Mode did not connect.")
     assert health.fix is not None
     assert "connections:write" in health.fix
 
@@ -222,6 +242,87 @@ async def test_a_network_failure_is_reported_without_detail(
     assert health.summary == "Slack could not be reached (URLError)."
     assert health.fix is not None
     assert "network" in health.fix
+
+
+class FakeSocket:
+    """Stands in for the library's Socket Mode client."""
+
+    made: ClassVar[list[FakeSocket]] = []
+    greets: ClassVar[bool] = True
+    fails: ClassVar[bool] = False
+
+    def __init__(self, **settings: Any) -> None:
+        self.settings = settings
+        self.closed = False
+        FakeSocket.made.append(self)
+
+    def connect(self) -> None:
+        if FakeSocket.fails:
+            raise ConnectionResetError
+        if FakeSocket.greets:
+            for listener in self.settings["on_message_listeners"]:
+                listener('{"type": "hello", "num_connections": 1}')
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_socket(monkeypatch: pytest.MonkeyPatch) -> type[FakeSocket]:
+    FakeSocket.made.clear()
+    monkeypatch.setattr(FakeSocket, "greets", True)
+    monkeypatch.setattr(FakeSocket, "fails", False)
+    monkeypatch.setattr(slack_module, "SocketModeClient", FakeSocket)
+    return FakeSocket
+
+
+def test_the_socket_is_opened_greeted_and_closed(fake_socket: type[FakeSocket]) -> None:
+    client = WebClient(token=BOT_TOKEN)
+    open_socket_once(APP_TOKEN, client)
+
+    (socket,) = fake_socket.made
+    assert socket.settings["app_token"] == APP_TOKEN
+    assert socket.settings["web_client"] is client
+    assert socket.settings["auto_reconnect_enabled"] is False
+    assert socket.closed
+
+
+def test_a_socket_that_is_never_greeted_is_an_error_and_is_still_closed(
+    fake_socket: type[FakeSocket], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_socket, "greets", False)
+    with pytest.raises(SocketNotGreeted):
+        open_socket_once(APP_TOKEN, WebClient(token=BOT_TOKEN), wait_seconds=0.01)
+    assert fake_socket.made[0].closed
+
+    monkeypatch.setattr(fake_socket, "fails", True)
+    with pytest.raises(ConnectionResetError):
+        open_socket_once(APP_TOKEN, WebClient(token=BOT_TOKEN))
+    assert fake_socket.made[1].closed
+
+
+async def test_a_socket_that_does_not_connect_fails_the_check(
+    slack: tuple[FakeSlack, SlackChat], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake, chat = slack
+
+    def no_greeting(_app_token: str, _client: WebClient) -> None:
+        raise SocketNotGreeted
+
+    monkeypatch.setattr(chat, "_open_socket", no_greeting)
+    health = await chat.check()
+    assert health.status is HealthStatus.FAILING
+    assert "Socket Mode did not connect" in health.summary
+    assert "sent no greeting" in health.summary
+
+    def reset(_app_token: str, _client: WebClient) -> None:
+        raise ConnectionResetError
+
+    monkeypatch.setattr(chat, "_open_socket", reset)
+    health = await chat.check()
+    assert "Slack could not be reached (ConnectionResetError)." in health.summary
+    assert health.fix is not None
+    assert "connections:write" in health.fix
 
 
 def test_scopes_are_read_from_the_reply_whatever_its_capitals() -> None:
@@ -302,6 +403,7 @@ def connected(
     monkeypatch.setenv(APP_ENV, APP_TOKEN)
     with serving_full(fake) as address:
         monkeypatch.setattr(slack_module, "SLACK_API", f"{address}/api/")
+        monkeypatch.setattr(slack_module, "open_socket_once", ask_for_a_socket)
         yield fake, settings
 
 

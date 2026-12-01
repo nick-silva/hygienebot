@@ -75,7 +75,7 @@ A connection's settings live in the `connections` table and its secrets in the `
 
 ## Slack
 
-The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. The connector has been tested against a stand-in for Slack's Web API and not yet against a real workspace. Holding a Socket Mode connection open and reading channels arrive in milestone M1. [Connections](connections.md) has the setup steps.
+The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. Its health check opens a Socket Mode connection, waits for Slack's greeting and closes it, which proves the path events will later travel. The checks have been run against a real workspace, and the automated tests use a stand-in for Slack's Web API. Holding a Socket Mode connection open and reading channels arrive in milestone M1. [Connections](connections.md) has the setup steps.
 
 ## The GPU guard
 

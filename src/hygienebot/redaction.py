@@ -202,6 +202,8 @@ def configure_logging(level: str = "INFO") -> None:
     # The HTTP client logs the address of every request. That is noise, and for a
     # tracker it names a private site in a report that is meant to be pasted.
     logging.getLogger("httpx2").setLevel(logging.WARNING)
+    # Slack's library logs each Socket Mode session it opens, with its identifier.
+    logging.getLogger("slack_sdk").setLevel(logging.WARNING)
     logging.captureWarnings(True)
     sys.excepthook = _print_uncaught
     threading.excepthook = _print_uncaught_in_thread

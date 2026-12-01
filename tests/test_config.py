@@ -105,3 +105,11 @@ def test_paths_are_shown_without_naming_the_user() -> None:
 def test_data_dir_outside_a_repository_is_accepted(tmp_path: Path) -> None:
     assert find_enclosing_repo(tmp_path / "data") is None
     check_data_dir(tmp_path / "data")
+
+
+def test_tests_cannot_reach_this_machines_data_folder() -> None:
+    """With no folder named, settings must point at the empty test folder, not at home."""
+    from hygienebot.config import Settings
+
+    for env in ({}, {"PATH": "x"}):
+        assert "no-machine-settings" in Settings.from_env(env).data_dir.parts

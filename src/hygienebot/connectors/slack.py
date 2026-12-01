@@ -1,4 +1,4 @@
-"""Slack, through its Web API.
+"""Slack, through its Web API and Socket Mode.
 
 The bot token speaks for the bot. The app-level token opens Socket Mode, the
 connection the bot makes outward so that Slack never has to reach it. Calls go
@@ -9,11 +9,13 @@ runs on a worker thread.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from slack_sdk.socket_mode import SocketModeClient
 from slack_sdk.web import SlackResponse
 
 from hygienebot.connectors.base import Health
@@ -24,6 +26,7 @@ BOT_TOKEN_PREFIX = "xoxb-"  # noqa: S105 - how a bot token starts, not a token
 APP_TOKEN_PREFIX = "xapp-"  # noqa: S105 - how an app-level token starts, not a token
 SLACK_API = "https://slack.com/api/"
 REQUEST_SECONDS = 15
+GREETING_SECONDS = 15.0
 
 FIX_COPY_AGAIN = (
     "Copy the Bot User OAuth Token again from the app's OAuth & Permissions page, then test again."
@@ -83,6 +86,38 @@ def granted_scopes(response: SlackResponse) -> set[str] | None:
     return None
 
 
+class SocketNotGreeted(Exception):
+    """Slack accepted the connection but never sent its greeting."""
+
+
+def open_socket_once(
+    app_token: str, client: WebClient, wait_seconds: float = GREETING_SECONDS
+) -> None:
+    """Open a Socket Mode connection, wait for Slack's greeting, and close it again.
+
+    This is the whole path an event will later travel: the app-level token buys
+    an address, the bot connects out to it, and Slack says hello over it.
+    """
+    greeted = threading.Event()
+
+    def on_message(message: str) -> None:
+        if '"type":"hello"' in message.replace(" ", ""):
+            greeted.set()
+
+    socket = SocketModeClient(
+        app_token=app_token,
+        web_client=client,
+        auto_reconnect_enabled=False,
+        on_message_listeners=[on_message],
+    )
+    try:
+        socket.connect()
+        if not greeted.wait(wait_seconds):
+            raise SocketNotGreeted
+    finally:
+        socket.close()
+
+
 class SlackChat:
     def __init__(
         self,
@@ -90,11 +125,13 @@ class SlackChat:
         app_token: str,
         *,
         base_url: str | None = None,
+        open_socket: Callable[[str, WebClient], None] | None = None,
     ) -> None:
         self._client = WebClient(
             token=bot_token, base_url=base_url or SLACK_API, timeout=REQUEST_SECONDS
         )
         self._app_token = app_token
+        self._open_socket = open_socket or open_socket_once
 
     # --- the port --------------------------------------------------------------
 
@@ -121,7 +158,7 @@ class SlackChat:
     # --- the health check ------------------------------------------------------
 
     async def check(self) -> Health:
-        """Prove both tokens work, and that the app has every permission it needs."""
+        """Prove both tokens work, the app has every permission, and Socket Mode connects."""
         try:
             who = await self._ask(self._client.auth_test, BOT_TOKEN_ERRORS)
         except PortError as error:
@@ -137,25 +174,20 @@ class SlackChat:
             )
 
         try:
-            await self._ask(
-                lambda: self._client.apps_connections_open(app_token=self._app_token), {}
-            )
+            await self._ask(lambda: self._open_socket(self._app_token, self._client), {})
         except PortError as error:
             return Health.failing(
-                f"The bot token works, but Slack would not open Socket Mode. {error}",
+                f"The bot token works, but Socket Mode did not connect. {error}",
                 FIX_SOCKET_MODE,
             )
         return Health.ok(
-            f"Connected to {_field(who, 'team')} as {_field(who, 'user')}. "
-            "Socket Mode is available."
+            f"Connected to {_field(who, 'team')} as {_field(who, 'user')}. Socket Mode connects."
         )
 
     # --- internals -------------------------------------------------------------
 
-    async def _ask(
-        self, call: Callable[[], SlackResponse], known: dict[str, tuple[str, str]]
-    ) -> SlackResponse:
-        """Run one Web API call on a worker thread and put its failure in plain words."""
+    async def _ask(self, call: Callable[[], T], known: dict[str, tuple[str, str]]) -> T:
+        """Run one call to Slack on a worker thread and put its failure in plain words."""
         try:
             return await asyncio.to_thread(call)
         except SlackApiError as error:
@@ -171,6 +203,12 @@ class SlackChat:
                 summary, fix = known[code]
                 raise PortError(summary, fix) from error
             raise PortError(f"Slack refused the request ({code}).") from error
+        except SocketNotGreeted as error:
+            raise PortError(
+                "Slack accepted the connection but sent no greeting over it.",
+                "Try again. If it keeps happening, check that nothing between the bot and "
+                "Slack blocks WebSocket connections.",
+            ) from error
         except OSError as error:
             # The library lets network failures through as they are.
             raise PortError(

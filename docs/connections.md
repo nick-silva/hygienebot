@@ -5,7 +5,7 @@ The bot needs three connections to do its job: chat, a tracker and a language mo
 | Connection | Today |
 | --- | --- |
 | Language model | A local model through [Ollama](https://ollama.com), OpenAI with an API key, or any endpoint that speaks the OpenAI-style interface. Anthropic and Google are not built yet. |
-| Slack | Built from Slack's documentation and tested against a stand-in for its Web API. It has not been run against a real workspace yet, so expect rough edges. |
+| Slack | Both tokens, the permissions check and a Socket Mode connection, all run against a real workspace. The automated tests use a stand-in for Slack's Web API. |
 | Jira Cloud | Not built yet. Demo mode uses a stand-in. |
 
 The [roadmap](roadmap.md) shows the order.
@@ -163,10 +163,10 @@ uv run hygienebot doctor
 ```
 
 ```text
-  [OK]      Slack (required): Connected to Acme Sandbox as hygienebot. Socket Mode is available.
+  [OK]      Slack (required): Connected to Acme Sandbox as hygienebot. Socket Mode connects.
 ```
 
-The check proves the bot token, compares the app's permissions with the manifest, and asks Slack to open Socket Mode with the app-level token. The report never shows a token.
+The check proves the bot token and compares the app's permissions with the manifest. Then it opens a Socket Mode connection with the app-level token, waits for Slack's greeting, and closes it again. That is the path every event will later travel. The report never shows a token.
 
 Then send yourself a test message. Your member ID is in your Slack profile: the three dots, then **Copy member ID**. It is a capital U followed by letters and digits.
 
@@ -183,7 +183,7 @@ The message arrives under **Apps** in Slack, from the bot.
 | Slack did not accept the bot token | Copy the Bot User OAuth Token again. |
 | The value is not a Slack bot token, or not an app-level token | The two tokens are probably swapped. |
 | The app is missing a permission | Run `hygienebot slack manifest`, paste the manifest into the app's App Manifest page, and reinstall the app. |
-| Slack would not open Socket Mode | Create the app-level token with the `connections:write` scope, and check that Socket Mode is on. |
+| Socket Mode did not connect | Create the app-level token with the `connections:write` scope, and check that Socket Mode is on. If the report says Slack sent no greeting, something between the bot and Slack may be blocking WebSocket connections. |
 | The Slack app was removed, or the token was revoked | Reinstall the app and use the new bot token. |
 
 ### What the Slack connection does not do yet

@@ -6,6 +6,8 @@ import json
 from typing import Any
 from urllib.parse import parse_qs
 
+from slack_sdk import WebClient
+
 from hygienebot.connectors.slack_manifest import BOT_SCOPES
 from tests.webstub import StubReply, StubRequest
 
@@ -67,3 +69,12 @@ class FakeSlack:
 
     def methods(self) -> list[str]:
         return [method for method, _token, _arguments in self.calls]
+
+
+def ask_for_a_socket(app_token: str, client: WebClient) -> None:
+    """Stands in for opening Socket Mode: asks for the address and stops there.
+
+    The stand-in has no WebSocket to connect to. The real connection is tried
+    against a real workspace, by hand.
+    """
+    client.apps_connections_open(app_token=app_token)
