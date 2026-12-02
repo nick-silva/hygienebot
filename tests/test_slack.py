@@ -30,6 +30,7 @@ from hygienebot.connectors.slack import (
     SocketNotGreeted,
     granted_scopes,
     open_socket_once,
+    person_message,
 )
 from hygienebot.connectors.slack_manifest import (
     BOT_SCOPES,
@@ -73,7 +74,17 @@ def slack() -> Iterator[tuple[FakeSlack, SlackChat]]:
 
 def test_the_manifest_asks_for_socket_mode_and_only_the_permissions_in_use() -> None:
     manifest = build_manifest()
-    assert manifest["oauth_config"]["scopes"]["bot"] == ["chat:write", "im:write"]
+    assert manifest["oauth_config"]["scopes"]["bot"] == [
+        "chat:write",
+        "im:write",
+        "channels:history",
+        "groups:history",
+    ]
+    assert manifest["settings"]["event_subscriptions"]["bot_events"] == [
+        "message.channels",
+        "message.groups",
+    ]
+    assert manifest["settings"]["interactivity"] == {"is_enabled": True}
     assert manifest["settings"]["socket_mode_enabled"] is True
     assert manifest["settings"]["token_rotation_enabled"] is False
     assert manifest["features"]["bot_user"]["display_name"] == "Hygiene Bot"
@@ -176,7 +187,7 @@ async def test_a_bot_token_slack_refuses_says_what_to_do(
 
 async def test_a_missing_permission_is_named(slack: tuple[FakeSlack, SlackChat]) -> None:
     fake, chat = slack
-    fake.scopes = "chat:write,commands"
+    fake.scopes = "chat:write,commands,channels:history,groups:history"
     health = await chat.check()
 
     assert health.status is HealthStatus.FAILING
@@ -262,13 +273,14 @@ class FakeSocket:
     def __init__(self, **settings: Any) -> None:
         self.settings = settings
         self.closed = False
+        self.socket_mode_request_listeners: list[Any] = []
         FakeSocket.made.append(self)
 
     def connect(self) -> None:
         if FakeSocket.fails:
             raise ConnectionResetError
         if FakeSocket.greets:
-            for listener in self.settings["on_message_listeners"]:
+            for listener in self.settings.get("on_message_listeners", []):
                 listener('{"type": "hello", "num_connections": 1}')
 
     def close(self) -> None:
@@ -491,3 +503,55 @@ def test_hello_without_a_slack_connection_says_so(
     monkeypatch.setenv("HYGIENEBOT_DATA_DIR", str(tmp_path / "data"))
     assert cli.main(["hello", "--to", MEMBER]) == 1
     assert "Slack is not ready" in capsys.readouterr().out
+
+
+# --- what arrives over the connection -------------------------------------------
+
+
+def test_only_a_message_a_person_wrote_counts_as_an_update() -> None:
+    written = {"type": "message", "channel": "C00000000", "user": MEMBER, "text": "ATL-1 is done"}
+    assert person_message(written) == ("C00000000", MEMBER, "ATL-1 is done")
+    for other in (
+        {**written, "subtype": "message_changed"},
+        {**written, "subtype": "channel_join"},
+        {**written, "bot_id": "B00000000"},
+        {**written, "text": "   "},
+        {**written, "type": "reaction_added"},
+        {"type": "message", "channel": "C00000000", "text": "no author"},
+        None,
+        "message",
+    ):
+        assert person_message(other) is None
+
+
+def test_the_listener_acknowledges_first_and_sorts_what_arrives(
+    fake_socket: type[FakeSocket],
+) -> None:
+    pressed: list[tuple[str, str, str]] = []
+    said: list[tuple[str, str, str]] = []
+    chat = SlackChat(BOT_TOKEN, APP_TOKEN)
+    chat.listen(lambda *press: pressed.append(press), lambda *message: said.append(message))
+    (handler,) = fake_socket.made[0].socket_mode_request_listeners
+    acks: list[str] = []
+    client = SimpleNamespace(send_socket_mode_response=lambda reply: acks.append(reply.envelope_id))
+
+    def arrive(kind: str, payload: dict[str, Any]) -> None:
+        handler(client, SimpleNamespace(type=kind, envelope_id=f"e{len(acks)}", payload=payload))
+
+    event = {"type": "message", "channel": "C00000000", "user": MEMBER, "text": "ATL-1 is done"}
+    arrive("events_api", {"event": event})
+    arrive("events_api", {"event": {**event, "bot_id": "B00000000"}})
+    arrive(
+        "interactive",
+        {
+            "type": "block_actions",
+            "user": {"id": MEMBER},
+            "actions": [{"action_id": "proposal.accept", "value": "7"}],
+        },
+    )
+    arrive("interactive", {"type": "view_submission", "user": {"id": MEMBER}})
+    arrive("slash_commands", {})
+
+    assert acks == ["e0", "e1", "e2", "e3", "e4"]  # Everything is acknowledged.
+    assert said == [("C00000000", MEMBER, "ATL-1 is done")]
+    assert pressed == [("proposal.accept", "7", MEMBER)]

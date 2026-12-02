@@ -13,7 +13,8 @@ Milestone M1 (standup drift), in progress.
 - Proposals are stored, with a state for each step from found to applied. The same ticket and change is never raised twice, including after a no. An existing database is upgraded on start, after a snapshot.
 - The Jira client can move an issue to a status its workflow allows, and confirms the move landed. It can also create an issue, for setting up a test team.
 - The ticket's owner is asked by direct message, with Accept and Reject buttons. Accept moves the ticket in Jira and confirms it. Reject closes the question for good. `hygienebot team set`, `standup` and `serve` run this by hand against real connections.
-- The Slack app manifest now switches on interactivity, which buttons need. An app created from the earlier manifest has to be updated.
+- `hygienebot serve` reads the team's standup channel live and treats each message a person writes as their update.
+- The Slack app manifest now switches on interactivity, which buttons need, and asks to read the channels the bot was added to. An app created from an earlier manifest has to be updated, and the health check names what is missing until it is.
 - A second scenario, a standup thread that is mostly chatter. It led to a rule in code: only a ticket's assignee can move it by what they say.
 
 ## 0.1.0, 2026-12-01

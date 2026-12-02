@@ -99,6 +99,22 @@ def message_blocks(text: str, actions: Sequence[ChatAction]) -> list[dict[str, A
     return blocks
 
 
+def person_message(event: object) -> tuple[str, str, str] | None:
+    """Channel, author and text of a message a person wrote, or None for anything else.
+
+    Edits, deletions, joins and anything a bot posted, this bot included, are
+    not standup updates.
+    """
+    if not isinstance(event, dict) or event.get("type") != "message":
+        return None
+    if event.get("subtype") or event.get("bot_id"):
+        return None
+    channel, user, text = event.get("channel"), event.get("user"), event.get("text")
+    if not (isinstance(channel, str) and isinstance(user, str) and isinstance(text, str)):
+        return None
+    return (channel, user, text) if text.strip() else None
+
+
 def granted_scopes(response: SlackResponse) -> set[str] | None:
     """The permissions Slack says the token has, or None when it did not say."""
     for name, value in response.headers.items():
@@ -189,16 +205,27 @@ class SlackChat:
             BOT_TOKEN_ERRORS | MESSAGE_ERRORS,
         )
 
-    def listen(self, on_action: Callable[[str, str, str], None]) -> SocketModeClient:
-        """Hold a Socket Mode connection open and pass each button press to `on_action`.
+    def listen(
+        self,
+        on_action: Callable[[str, str, str], None],
+        on_message: Callable[[str, str, str], None] | None = None,
+    ) -> SocketModeClient:
+        """Hold a Socket Mode connection open and pass on what arrives over it.
 
-        The callback gets the button's id, its value and the member who pressed
-        it. Slack is told at once that the press arrived, before any work starts.
+        `on_action` gets a pressed button's id, its value and the member who
+        pressed it. `on_message` gets the channel, the author and the text of a
+        message a person wrote. Slack is told at once that each one arrived,
+        before any work starts.
         """
 
         def on_request(client: Any, request: SocketModeRequest) -> None:
             client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))
             payload = request.payload if isinstance(request.payload, dict) else {}
+            if request.type == "events_api" and on_message is not None:
+                written = person_message(payload.get("event"))
+                if written is not None:
+                    on_message(*written)
+                return
             if request.type != "interactive" or payload.get("type") != "block_actions":
                 return
             user = payload.get("user")

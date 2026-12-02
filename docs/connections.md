@@ -121,6 +121,8 @@ The app asks for the permissions today's features need and no more:
 | --- | --- |
 | `chat:write` | Send messages as the bot. |
 | `im:write` | Open a direct message with one person. |
+| `channels:history` | Read messages in public channels the bot was added to. |
+| `groups:history` | Read messages in private channels the bot was added to. |
 
 It also switches on Socket Mode. The bot opens the connection to Slack itself, so Slack never needs an address to reach the bot. When a later feature needs another permission, the manifest changes and the health check names what is missing.
 
@@ -188,9 +190,11 @@ The message arrives under **Apps** in Slack, from the bot.
 | Socket Mode did not connect | Create the app-level token with the `connections:write` scope, and check that Socket Mode is on. If the report says Slack sent no greeting, something between the bot and Slack may be blocking WebSocket connections. |
 | The Slack app was removed, or the token was revoked | Reinstall the app and use the new bot token. |
 
-### What the Slack connection does not do yet
+### What the Slack connection does
 
-The bot does not yet keep a Socket Mode connection open, read any channel or respond to anything. Those arrive with standup capture in milestone M1. Today it can prove the connection and send a message.
+With `hygienebot serve` running, the bot keeps a Socket Mode connection open. It reads each message a person writes in the team's standup channel, and acts on each Accept or Reject under its own messages. It reads only channels it was added to, and ignores edits, joins and anything a bot posted. [Detection](detection.md) describes what it does with an update.
+
+It does not yet wait for a standup to settle before reading it, catch up on messages it missed while it was off, or take a note with a Reject.
 
 ## Jira Cloud
 

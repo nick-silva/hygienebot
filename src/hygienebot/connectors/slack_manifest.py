@@ -23,7 +23,12 @@ CREATE_APP_ADDRESS = "https://api.slack.com/apps?new_app=1&manifest_json="
 BOT_SCOPES: dict[str, str] = {
     "chat:write": "Send messages as the bot.",
     "im:write": "Open a direct message with one person.",
+    "channels:history": "Read messages in public channels the bot was added to.",
+    "groups:history": "Read messages in private channels the bot was added to.",
 }
+
+# What the bot asks Slack to tell it about, over the connection it opens.
+BOT_EVENTS: tuple[str, ...] = ("message.channels", "message.groups")
 
 
 def build_manifest(name: str = DEFAULT_NAME) -> dict[str, Any]:
@@ -45,6 +50,7 @@ def build_manifest(name: str = DEFAULT_NAME) -> dict[str, Any]:
         "oauth_config": {"scopes": {"bot": list(BOT_SCOPES)}},
         "settings": {
             # Button presses arrive over the same connection the bot opens.
+            "event_subscriptions": {"bot_events": list(BOT_EVENTS)},
             "interactivity": {"is_enabled": True},
             "org_deploy_enabled": False,
             # Events arrive over a connection the bot opens, so it needs no public address.

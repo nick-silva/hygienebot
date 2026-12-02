@@ -43,9 +43,9 @@ Three commands run this by hand today, against real connections:
 | --- | --- |
 | `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira |
 | `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
-| `hygienebot serve` | Stays connected to Slack and acts on each Accept or Reject |
+| `hygienebot serve` | Stays connected to Slack, reads the standup channel, and acts on each Accept or Reject |
 
-Reading the standup channel by itself, in place of the `standup` command, is the next piece.
+`hygienebot serve` also reads the team's standup channel by itself. Each message a person writes there is treated as that person's update, one at a time. The `standup` command remains for trying an update by hand. With a local model on a shared graphics card, start it as `hygienebot gpu run -- hygienebot serve`, so the card is the bot's for as long as it listens.
 
 ## Measuring it
 

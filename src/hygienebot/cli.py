@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -454,6 +455,37 @@ def live_parts(runtime: Runtime) -> tuple[Team, ProposalFlow] | None:
     return team, flow
 
 
+async def process_update(
+    runtime: Runtime, team: Team, flow: ProposalFlow, model: ModelPort, speaker: str, text: str
+) -> None:
+    """One person's update: find what Jira is missing, store it, and ask each owner."""
+    found = await detect_status_drift(
+        [Statement(author_id=speaker, text=text)],
+        cast(TrackerPort, runtime.connectors["jira"]),
+        model,
+        project=team.project,
+        tracker_id=team.tracker_id,
+        chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
+        owner_id=team.owner_chat_id,
+    )
+    if not found:
+        say("Nothing to ask about: the update matches Jira, or says nothing about a ticket.")
+    for proposal in found:
+        line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
+        if not proposal.to:
+            say(f"{line}. Not sent: the ticket's owner is not on the team list.")
+            continue
+        stored = runtime.proposals.record(proposal)
+        if stored is None:
+            say(f"{line}. Not sent: this was asked before.")
+            continue
+        after = await flow.send(stored)
+        if after.state is ProposalState.SENT:
+            say(f"{line}. Asked {proposal.to} by direct message.")
+        else:
+            say(f"{line}. Not sent: {after.note}")
+
+
 def run_standup(args: argparse.Namespace) -> int:
     """Take one person's standup update, find what Jira is missing, and ask its owner."""
     runtime = open_runtime(Settings.from_env())
@@ -467,37 +499,10 @@ def run_standup(args: argparse.Namespace) -> int:
             return 1
         team, flow = parts
 
-        async def work() -> int:
-            found = await detect_status_drift(
-                [Statement(author_id=args.speaker, text=args.text)],
-                cast(TrackerPort, runtime.connectors["jira"]),
-                cast(ModelPort, model),
-                project=team.project,
-                tracker_id=team.tracker_id,
-                chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
-                owner_id=team.owner_chat_id,
-            )
-            if not found:
-                say(
-                    "Nothing to ask about: the update matches Jira, or says nothing about a ticket."
-                )
-            for proposal in found:
-                line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
-                if not proposal.to:
-                    say(f"{line}. Not sent: the ticket's owner is not on the team list.")
-                    continue
-                stored = runtime.proposals.record(proposal)
-                if stored is None:
-                    say(f"{line}. Not sent: this was asked before.")
-                    continue
-                after = await flow.send(stored)
-                if after.state is ProposalState.SENT:
-                    say(f"{line}. Asked {proposal.to} by direct message.")
-                else:
-                    say(f"{line}. Not sent: {after.note}")
-            return 0
-
-        return asyncio.run(work())
+        asyncio.run(
+            process_update(runtime, team, flow, cast(ModelPort, model), args.speaker, args.text)
+        )
+        return 0
     except PortError as error:
         say(f"Stopped. {error}")
         if error.fix:
@@ -508,13 +513,33 @@ def run_standup(args: argparse.Namespace) -> int:
 
 
 def run_serve(_args: argparse.Namespace) -> int:
-    """Stay connected to Slack and act on each Accept or Reject as it is pressed."""
+    """Stay connected to Slack: read the standup channel, and act on each answer."""
     runtime = open_runtime(Settings.from_env())
     try:
         parts = live_parts(runtime)
         if parts is None:
             return 1
-        _team, flow = parts
+        team, flow = parts
+        model = runtime.connectors.get("llm")
+        busy = threading.Lock()
+
+        def on_message(channel: str, user_id: str, text: str) -> None:
+            if channel != team.channel:
+                return
+            if not hasattr(model, "complete"):
+                say("A standup update arrived, but no usable model is connected to read it.")
+                return
+            # One update at a time: the local model and the database both prefer it.
+            with busy:
+                say(f"Update from {user_id} in the standup channel.")
+                try:
+                    asyncio.run(
+                        process_update(runtime, team, flow, cast(ModelPort, model), user_id, text)
+                    )
+                except PortError as error:
+                    say(f"Not read. {error}")
+                    if error.fix:
+                        say(f"Fix: {error.fix}")
 
         def on_action(action_id: str, value: str, user_id: str) -> None:
             if action_id not in (ACCEPT, REJECT) or not value.isdigit():
@@ -525,8 +550,8 @@ def run_serve(_args: argparse.Namespace) -> int:
                 outcome = f"not carried out. {error}"
             say(f"Proposal {value}, {action_id.rpartition('.')[2]} by {user_id}: {outcome}")
 
-        socket = cast(Any, runtime.connectors["slack"]).listen(on_action)
-        say("Listening for answers in Slack. Ctrl+C stops it.")
+        socket = cast(Any, runtime.connectors["slack"]).listen(on_action, on_message)
+        say("Listening to the standup channel and for answers in Slack. Ctrl+C stops it.")
         try:
             while True:
                 time.sleep(1)
