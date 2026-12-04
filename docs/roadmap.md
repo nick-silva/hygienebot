@@ -4,7 +4,7 @@ Seven milestones take the bot from an empty repository to a public v1.0. Each en
 
 A ticked box is a work package that has landed. "Maintainer's part" lists what only a person can do, such as creating accounts.
 
-**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals, the direct message with Accept and Reject, the Jira write-back and reading the standup channel are built. Their boxes are ticked once each package is whole and has been seen working against the sandbox.
+**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals and their expiry, the direct message with Accept and Reject, the Jira write-back and reading the standup channel are built. Their boxes are ticked once each package is whole and has been seen working against the sandbox.
 
 ## M0 Skeleton
 

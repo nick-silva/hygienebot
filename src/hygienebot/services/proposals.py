@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from hygienebot.clock import Clock
+from hygienebot.clock import Clock, working_days_after
 from hygienebot.datahome.db import transaction
 from hygienebot.datahome.models import EventRow, ProposalRow
 from hygienebot.detection.drift import Proposal
@@ -28,13 +28,20 @@ class ProposalState(StrEnum):
     RESOLVED = "resolved"
     """The gap closed by itself before anyone had to act."""
     FAILED = "failed"
+    EXPIRED = "expired"
+    """Nobody answered in the time allowed. Nothing was changed."""
 
 
 # Where each state may go next. Anything else is a bug, and is refused.
 NEXT: dict[ProposalState, frozenset[ProposalState]] = {
     ProposalState.PENDING: frozenset({ProposalState.SENT, ProposalState.RESOLVED}),
     ProposalState.SENT: frozenset(
-        {ProposalState.ACCEPTED, ProposalState.REJECTED, ProposalState.RESOLVED}
+        {
+            ProposalState.ACCEPTED,
+            ProposalState.REJECTED,
+            ProposalState.RESOLVED,
+            ProposalState.EXPIRED,
+        }
     ),
     ProposalState.ACCEPTED: frozenset(
         {ProposalState.APPLIED, ProposalState.FAILED, ProposalState.RESOLVED}
@@ -43,6 +50,7 @@ NEXT: dict[ProposalState, frozenset[ProposalState]] = {
     ProposalState.APPLIED: frozenset(),
     ProposalState.REJECTED: frozenset(),
     ProposalState.RESOLVED: frozenset(),
+    ProposalState.EXPIRED: frozenset(),
 }
 
 
@@ -150,6 +158,23 @@ class ProposalService:
         with self._sessions() as session:
             return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
+    def unanswered(self, *, working_days: int) -> list[StoredProposal]:
+        """Questions sent at least this many working days ago and still not answered."""
+        now = self._clock.now()
+        with self._sessions() as session:
+            rows = session.scalars(
+                select(ProposalRow)
+                .where(ProposalRow.state == ProposalState.SENT.value)
+                .order_by(ProposalRow.id)
+            ).all()
+            # A sent question changes again only when it is answered, so its
+            # last change is the moment it was sent.
+            return [
+                _stored(row)
+                for row in rows
+                if working_days_after(row.updated_at, working_days) <= now
+            ]
+
     def move(
         self,
         proposal_id: int,
@@ -159,7 +184,11 @@ class ProposalService:
         note: str | None = None,
         message_ts: str | None = None,
     ) -> StoredProposal:
-        """Move a proposal to its next state and record who did it."""
+        """Move a proposal to its next state and record who did it.
+
+        Two moves of the same proposal at the same moment, such as an answer
+        and its question expiring, cannot both happen: the second is refused.
+        """
         now = self._clock.now()
         with transaction(self._sessions) as session:
             row = session.get(ProposalRow, proposal_id)
@@ -170,12 +199,25 @@ class ProposalService:
                 raise ProposalError(
                     f"Proposal {proposal_id} is {current.value} and cannot become {to.value}."
                 )
-            row.state = to.value
-            row.updated_at = now
+            values: dict[str, object] = {"state": to.value, "updated_at": now}
             if note is not None:
-                row.note = note
+                values["note"] = note
             if message_ts is not None:
-                row.message_ts = message_ts
+                values["message_ts"] = message_ts
+            # Write only if it is still in the state just read. Another thread
+            # may have moved it since, and that move stands.
+            done = session.execute(
+                update(ProposalRow)
+                .where(ProposalRow.id == proposal_id, ProposalRow.state == current.value)
+                .values(values)
+                .execution_options(synchronize_session=False)
+            )
+            if not getattr(done, "rowcount", 0):
+                raise ProposalError(
+                    f"Proposal {proposal_id} was moved by something else at the same moment, "
+                    "so it was left as it is."
+                )
+            session.refresh(row)
             session.add(
                 EventRow(
                     at=now,

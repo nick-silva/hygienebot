@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
+from hygienebot.clock import FixedClock, working_days_after
 from hygienebot.datahome.models import EventRow
 from hygienebot.detection import Proposal
 from hygienebot.runtime import Runtime
-from hygienebot.services.proposals import NEXT, ProposalError, ProposalState, fingerprint
+from hygienebot.services.proposals import (
+    NEXT,
+    ProposalError,
+    ProposalService,
+    ProposalState,
+    fingerprint,
+)
 
 DONE = Proposal(
     "ATL-12", "status_drift", "priya", "status", "In Progress", "Done", "ATL-12 is done", "high"
@@ -83,3 +92,80 @@ def test_every_step_is_in_the_history(demo_runtime: Runtime) -> None:
         ("proposal.rejected", "priya"),
     ]
     assert proposals.get(stored.id).note == "Not yet"
+
+
+def test_working_days_skip_the_weekend_and_keep_the_time_of_day() -> None:
+    def day(date: int, hour: int = 9) -> datetime:
+        return datetime(2026, 1, date, hour, 0, tzinfo=UTC)  # 5 January 2026 is a Monday.
+
+    assert working_days_after(day(5), 5) == day(12)  # Monday to Monday
+    assert working_days_after(day(6, 15), 5) == day(13, 15)  # Tuesday to Tuesday
+    assert working_days_after(day(9), 5) == day(16)  # Friday to Friday
+    assert working_days_after(day(10), 5) == day(16)  # Saturday to Friday
+    assert working_days_after(day(11), 5) == day(16)  # Sunday to Friday
+    assert working_days_after(day(9), 1) == day(12)  # Friday to Monday
+    assert working_days_after(day(9), 0) == day(9)
+    # The days are counted in UTC, whatever zone the moment is written in.
+    tokyo = day(9, 22).astimezone(timezone(timedelta(hours=9)))  # Saturday morning there
+    assert working_days_after(tokyo, 1) == day(12, 22)
+
+
+def test_a_question_is_overdue_after_five_working_days(
+    demo_runtime: Runtime, clock: FixedClock
+) -> None:
+    proposals = demo_runtime.proposals
+    asked = proposals.record(DONE)
+    waiting = proposals.record(replace(DONE, issue="ATL-13"))
+    assert asked is not None
+    assert waiting is not None
+    proposals.move(asked.id, ProposalState.SENT, actor="bot")  # Monday 09:00
+    clock.advance(timedelta(days=1))
+    proposals.move(waiting.id, ProposalState.SENT, actor="bot")  # Tuesday 09:00
+
+    clock.advance(timedelta(days=5, hours=23, minutes=59))  # Monday 08:59
+    assert proposals.unanswered(working_days=5) == []
+    clock.advance(timedelta(minutes=1))
+    assert [stored.id for stored in proposals.unanswered(working_days=5)] == [asked.id]
+    clock.advance(timedelta(days=1))
+    assert [stored.id for stored in proposals.unanswered(working_days=5)] == [
+        asked.id,
+        waiting.id,
+    ]
+    # Only a question still waiting for its answer can be overdue.
+    proposals.move(asked.id, ProposalState.EXPIRED, actor="bot")
+    assert [stored.id for stored in proposals.unanswered(working_days=5)] == [waiting.id]
+    assert proposals.record(DONE) is None  # An expired question is not asked again.
+    assert not NEXT[ProposalState.EXPIRED]
+
+
+def test_two_moves_at_the_same_moment_cannot_both_happen(
+    demo_runtime: Runtime, clock: FixedClock
+) -> None:
+    proposals = demo_runtime.proposals
+    stored = proposals.record(DONE)
+    assert stored is not None
+    proposals.move(stored.id, ProposalState.SENT, actor="bot")
+    elsewhere = ProposalService(demo_runtime.sessions, clock)
+    raced = False
+
+    def answer_first(_connection: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        # Between reading the proposal and writing it, the owner answers.
+        nonlocal raced
+        if not raced and statement.startswith("UPDATE proposals"):
+            raced = True
+            elsewhere.move(stored.id, ProposalState.ACCEPTED, actor="priya")
+
+    event.listen(demo_runtime.engine, "before_cursor_execute", answer_first)
+    try:
+        with pytest.raises(ProposalError, match="moved by something else at the same moment"):
+            proposals.move(stored.id, ProposalState.EXPIRED, actor="bot")
+    finally:
+        event.remove(demo_runtime.engine, "before_cursor_execute", answer_first)
+
+    assert raced
+    assert proposals.get(stored.id).state is ProposalState.ACCEPTED
+    with demo_runtime.sessions() as session:
+        kinds = session.scalars(
+            select(EventRow.kind).where(EventRow.kind.like("proposal.%")).order_by(EventRow.id)
+        ).all()
+    assert kinds == ["proposal.found", "proposal.sent", "proposal.accepted"]

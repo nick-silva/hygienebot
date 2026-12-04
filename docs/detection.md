@@ -48,7 +48,7 @@ An update is something a person wrote. It is passed to the model as text to read
 
 ## What happens to a proposal
 
-A proposal is stored the moment it is found, and from then on it moves through fixed states: pending, sent, accepted, applied, or rejected. It can also resolve by itself when the gap closes first. A move that the current state does not allow is refused, so a second click on Accept cannot apply a change twice.
+A proposal is stored the moment it is found, and from then on it moves through fixed states: pending, sent, accepted, applied, or rejected. It can also resolve by itself when the gap closes first, or expire when nobody answers in time. A move that the current state does not allow is refused, and of two moves that arrive at the same moment only the first happens. So a second click on Accept cannot apply a change twice.
 
 Each proposal carries a fingerprint of its ticket, its kind of gap and the change it suggests. A second proposal with the same fingerprint is not stored, whatever became of the first. Nobody is asked the same thing twice, and a no stays a no.
 
@@ -59,6 +59,7 @@ The ticket's owner gets a direct message with the ticket, their own words, what 
 - **Before asking**, the bot reads the ticket again. If it has already moved, nobody is asked.
 - **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. The bot then adds a comment to the ticket that says who accepted the change and quotes the words it rests on. If the ticket moved while the question waited, the bot changes nothing and says so.
 - **Reject** changes nothing and closes the question for good.
+- **An unanswered question closes** five working days after it was sent. Its buttons disappear, nothing changes in Jira, and the bot does not ask about that change again. There are no reminders. Working days are Monday to Friday, counted in UTC: holidays and each person's own time zone are not taken into account, and the five days cannot be changed.
 - **Only the person who was asked can answer.** A press by anyone else is refused.
 - **The buttons disappear** once there is an answer, and the message shows the outcome.
 

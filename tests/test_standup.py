@@ -48,6 +48,7 @@ class FlakyChat(FakeChat):
     """A chat workspace that can be made to fail, the way a network does."""
 
     sending_down = False
+    updating_down = False
     history_down: PortError | None = None
 
     async def send_direct_message(
@@ -56,6 +57,11 @@ class FlakyChat(FakeChat):
         if self.sending_down:
             raise PortError("Slack could not be reached.")
         return await super().send_direct_message(user_id, text, actions=actions)
+
+    async def update_message(self, channel: str, ts: str, text: str) -> None:
+        if self.updating_down:
+            raise PortError("Slack could not be reached.")
+        await super().update_message(channel, ts, text)
 
     async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
         if self.history_down is not None:
@@ -531,8 +537,56 @@ async def test_the_words_are_deleted_after_ninety_days_and_the_proposal_stays(
     clock.advance(timedelta(days=2))
     await world.tick()
     assert world.kept() == []
-    (asked,) = world.runtime.proposals.in_state(ProposalState.SENT)
+    # The question went unanswered and closed long ago. Its quote is kept with it.
+    (asked,) = world.runtime.proposals.in_state(ProposalState.EXPIRED)
     assert asked.proposal.evidence == "ATL-12 is done"
+
+
+async def test_a_question_nobody_answers_closes_after_five_working_days(
+    world: World, clock: FixedClock
+) -> None:
+    world.say("priya", "ATL-12 is done.")
+    clock.advance(minutes(6))
+    await world.tick()  # Asked on Monday at 09:06.
+    (asked,) = world.runtime.proposals.in_state(ProposalState.SENT)
+
+    clock.advance(timedelta(days=6, hours=23, minutes=58))  # Monday 09:04, a week on
+    await world.tick()
+    assert world.runtime.proposals.get(asked.id).state is ProposalState.SENT
+
+    clock.advance(minutes(15))  # The next look, after the question's time ran out
+    await world.tick()
+    assert world.runtime.proposals.get(asked.id).state is ProposalState.EXPIRED
+    assert (
+        "ATL-12: In Progress -> Done. No answer within 5 working days, so the question "
+        "is closed and nothing was changed."
+    ) in world.lines
+    (edit,) = world.chat.edits
+    assert "No answer within 5 working days" in edit[2]
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+
+
+async def test_a_question_closes_even_when_its_message_cannot_be_updated(
+    world: World, clock: FixedClock
+) -> None:
+    world.say("priya", "ATL-12 is done.")
+    clock.advance(minutes(6))
+    await world.tick()
+    world.chat.updating_down = True
+
+    clock.advance(timedelta(days=7, minutes=15))
+    await world.tick()
+
+    (closed,) = world.runtime.proposals.in_state(ProposalState.EXPIRED)
+    assert world.chat.edits == []
+    assert world.said("Held up.") == ["Held up. Slack could not be reached."]
+    # Once Slack answers again the bot carries on, and closes nothing twice.
+    world.chat.updating_down = False
+    clock.advance(minutes(1))
+    await world.tick()
+    assert world.lines[-1] == "Working again."
+    assert world.chat.edits == []
+    assert world.runtime.proposals.get(closed.id).state is ProposalState.EXPIRED
 
 
 async def test_an_update_can_be_read_by_hand(world: World) -> None:

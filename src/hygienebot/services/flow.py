@@ -14,6 +14,8 @@ from hygienebot.services.proposals import (
 
 ACCEPT = "proposal.accept"
 REJECT = "proposal.reject"
+ANSWER_WITHIN_WORKING_DAYS = 5
+"""How long a question waits for its answer before it closes by itself."""
 
 
 def _plain(text: str) -> str:
@@ -37,6 +39,14 @@ def comment(stored: StoredProposal, accepted_by: str | None) -> str:
     return (
         f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack, "
         f"after writing in standup: \u201c{p.evidence}\u201d"
+    )
+
+
+def _expired(stored: StoredProposal) -> str:
+    p = stored.proposal
+    return (
+        f"No answer within {ANSWER_WITHIN_WORKING_DAYS} working days, so I left it as it is. "
+        f"I won't ask about moving {p.issue} to {p.to_value} again."
     )
 
 
@@ -80,6 +90,11 @@ class ProposalFlow:
         p = stored.proposal
         if by != p.to:
             raise ProposalError("Only the person who was asked can answer this.")
+        if stored.state is ProposalState.EXPIRED:
+            # Its buttons outlive it when the message could not be updated at the time.
+            outcome = _expired(stored)
+            await self._replace(stored, outcome)
+            return outcome
         if stored.state is not ProposalState.SENT:
             return f"This was already answered ({stored.state.value})."
 
@@ -91,6 +106,20 @@ class ProposalFlow:
             outcome = await self._apply(stored, by)
         await self._replace(stored, outcome)
         return outcome
+
+    async def expire(self, stored: StoredProposal) -> bool:
+        """Close a question that went unanswered for too long, and take its buttons away.
+
+        False means it was answered in the meantime, and nothing changed. When
+        the message cannot be updated, the question is closed all the same and
+        PortError says why. A press on one of its buttons then updates it.
+        """
+        try:
+            closed = self._proposals.move(stored.id, ProposalState.EXPIRED, actor="bot")
+        except ProposalError:
+            return False
+        await self._replace(closed, _expired(closed))
+        return True
 
     async def _apply(self, stored: StoredProposal, by: str) -> str:
         p = stored.proposal

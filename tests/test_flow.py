@@ -133,6 +133,53 @@ async def test_reject_changes_nothing_and_is_never_asked_again(demo_runtime: Run
     assert world.proposals.record(DONE) is None
 
 
+async def test_an_unanswered_question_closes_and_loses_its_buttons(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    message = world.chat.outbox[0]
+
+    assert await world.flow.expire(sent) is True
+
+    assert world.proposals.get(sent.id).state is ProposalState.EXPIRED
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+    assert world.tracker.comments == {}
+    assert message.ts not in world.chat.buttons
+    channel, ts, text = world.chat.edits[0]
+    assert (channel, ts) == ("dm-priya", message.ts)
+    assert text == (
+        "*ATL-12*: In Progress → Done\n"
+        "No answer within 5 working days, so I left it as it is. "
+        "I won't ask about moving ATL-12 to Done again."
+    )
+    assert world.proposals.record(DONE) is None
+
+
+async def test_a_press_after_the_question_closed_changes_nothing(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    # The question closed, but Slack could not be told, so the buttons stayed.
+    world.proposals.move(sent.id, ProposalState.EXPIRED, actor="bot")
+
+    outcome = await world.flow.decide(sent.id, "priya", accept=True)
+
+    assert outcome.startswith("No answer within 5 working days, so I left it as it is.")
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+    assert world.proposals.get(sent.id).state is ProposalState.EXPIRED
+    assert world.chat.outbox[0].ts not in world.chat.buttons
+    assert len(world.chat.edits) == 1
+
+
+async def test_a_question_answered_first_does_not_expire(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    await world.flow.decide(sent.id, "priya", accept=False)
+
+    assert await world.flow.expire(sent) is False
+
+    assert world.proposals.get(sent.id).state is ProposalState.REJECTED
+    assert len(world.chat.edits) == 1
+
+
 async def test_only_the_person_asked_can_answer(demo_runtime: Runtime) -> None:
     world = World(demo_runtime)
     sent = await world.asked()

@@ -16,6 +16,20 @@ class Clock(Protocol):
         ...
 
 
+def working_days_after(start: datetime, days: int) -> datetime:
+    """The same time of day, `days` working days later. Saturday and Sunday do not count.
+
+    Days are counted in UTC. Holidays and each person's own time zone are not known.
+    """
+    moment = start.astimezone(UTC)
+    left = days
+    while left > 0:
+        moment += timedelta(days=1)
+        if moment.weekday() < 5:
+            left -= 1
+    return moment
+
+
 class SystemClock:
     def now(self) -> datetime:
         return datetime.now(UTC)

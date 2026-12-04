@@ -16,7 +16,7 @@ from hygienebot.clock import Clock
 from hygienebot.detection.drift import Statement, detect_status_drift
 from hygienebot.ports import ChannelEvent, ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.services.capture import CaptureService
-from hygienebot.services.flow import ProposalFlow
+from hygienebot.services.flow import ANSWER_WITHIN_WORKING_DAYS, ProposalFlow
 from hygienebot.services.proposals import ProposalService, ProposalState, StoredProposal
 from hygienebot.services.team import Team
 
@@ -214,6 +214,30 @@ class StandupReader:
             self._report(_result(await self._flow.send(stored)))
         return len(waiting)
 
+    async def expire_unanswered(self) -> int:
+        """Close each question that went unanswered for too long. Returns how many.
+
+        A message that cannot be updated does not hold up the others. Its error
+        is raised once the rest have had their turn.
+        """
+        closed = 0
+        failed: PortError | None = None
+        days = ANSWER_WITHIN_WORKING_DAYS
+        for stored in self._proposals.unanswered(working_days=days):
+            try:
+                if not await self._flow.expire(stored):
+                    continue  # Answered at the last moment.
+            except PortError as error:
+                failed = failed or error
+            closed += 1
+            self._report(
+                f"{_change(stored)}. No answer within {days} working days, so the question "
+                "is closed and nothing was changed."
+            )
+        if failed is not None:
+            raise failed
+        return closed
+
     # --- the standing work -----------------------------------------------------------
 
     async def tick(self, chat: ChatPort) -> None:
@@ -229,6 +253,7 @@ class StandupReader:
             if self._sweep_at is None or now >= self._sweep_at:
                 await self.catch_up(chat)
                 self._tidy(now)
+                await self.expire_unanswered()
                 self._sweep_at = now + SWEEP_EVERY
             await self.send_pending()
             await self.read_due()
