@@ -33,6 +33,7 @@ from hygienebot.connectors.slack import (
     channel_event,
     granted_scopes,
     open_socket_once,
+    plain,
     time_ts,
     ts_time,
 )
@@ -610,6 +611,37 @@ def test_a_deletion_names_the_message_that_went() -> None:
         time_ts(NINE),
     )
     assert channel_event({**gone, "deleted_ts": None}) is None
+
+
+def test_slacks_markup_is_read_as_plain_text() -> None:
+    for stored, seen in (
+        ("ATL-1 is done &amp; merged", "ATL-1 is done & merged"),
+        ("a &lt;b&gt; c", "a <b> c"),
+        ("typed &amp;lt; as it is", "typed &lt; as it is"),
+        (f"ATL-1 is done, thanks <@{MEMBER}>", f"ATL-1 is done, thanks @{MEMBER}"),
+        (f"<@{MEMBER}|priya> reviewed it", "@priya reviewed it"),
+        ("asked in <#C00000001|support>", "asked in #support"),
+        ("asked in <#C00000001>", "asked in #C00000001"),
+        ("<!here> ATL-1 is done", "@here ATL-1 is done"),
+        ("<!channel> and <!everyone>", "@channel and @everyone"),
+        ("<!subteam^S00000001|@reviewers> please look", "@reviewers please look"),
+        ("<!subteam^S00000001> please look", "@S00000001 please look"),
+        ("due <!date^1767603600^{date_short}|Jan 5, 2026>", "due Jan 5, 2026"),
+        ("see <https://example.com/pr/12>", "see https://example.com/pr/12"),
+        ("see <http://example.com|example.com>", "see example.com"),
+        (
+            "see <https://example.com/pr/12|the pull request &amp; notes>",
+            "see the pull request & notes (https://example.com/pr/12)",
+        ),
+        ("ask <mailto:team@example.com|team@example.com>", "ask team@example.com"),
+        ("ask <mailto:team@example.com>", "ask team@example.com"),
+    ):
+        assert plain(stored) == seen, stored
+
+    # A message arrives with the words its author sees.
+    posted = channel_event({**said("ATL-1 &amp; ATL-2 are done", NINE), "channel": CHANNEL})
+    assert posted is not None
+    assert posted.message.text == "ATL-1 & ATL-2 are done"
 
 
 def test_the_listener_acknowledges_first_and_sorts_what_arrives(

@@ -9,6 +9,7 @@ Detection and the direct message have been run against a real model, a real Jira
 With `hygienebot serve` running, the bot follows the team's standup channel.
 
 - **It keeps what the team writes.** A message from someone on the team list is stored the moment it arrives, whether it is a message of its own or a reply in a thread. Messages from anyone else, from bots and in other channels are not kept.
+- **It keeps the words people see.** Slack stores mentions, channels and links in a markup of its own. The bot turns that markup back into plain text: a mention becomes @ and the member's ID, a channel its name, and a link its text and address.
 - **It waits for the person to finish.** A person's messages are read together, as one update, once that person has written nothing new for the quiet period. That is five minutes unless the team sets another length. Each person is waited for separately, so one slow writer delays nobody else.
 - **An edit counts.** Editing a message before it has been read replaces its words and restarts the wait. A message deleted before it was read is forgotten. Once an update has been read, a later edit or deletion changes nothing.
 - **Stopping the bot loses nothing.** When it starts, and every 15 minutes while it runs, the bot compares the channel's history with what it holds and takes in whatever it missed. The first time it follows a channel it starts from that moment and reads nothing written earlier.

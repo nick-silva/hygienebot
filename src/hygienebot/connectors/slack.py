@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import re
 import threading
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -46,6 +47,13 @@ MAX_PAGES = 50
 THREAD_LOOKBACK = timedelta(days=3)
 # Kinds of message a person writes. Every other kind is Slack or an app speaking.
 PERSON_SUBTYPES = frozenset({"thread_broadcast", "file_share", "me_message"})
+# Slack writes a mention, a channel, a link or a date between angle brackets,
+# and escapes these three characters wherever they stand for themselves.
+MARKUP = re.compile(r"<([^<>]*)>")
+ESCAPED = re.compile(r"&(amp|lt|gt);")
+UNESCAPED = {"amp": "&", "lt": "<", "gt": ">"}
+EVERYONE = {"here": "@here", "channel": "@channel", "everyone": "@everyone"}
+SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:(//)?", re.IGNORECASE)
 
 FIX_COPY_AGAIN = (
     "Copy the Bot User OAuth Token again from the app's OAuth & Permissions page, then test again."
@@ -156,6 +164,37 @@ def time_ts(moment: datetime) -> str:
     return f"{calendar.timegm(whole.utctimetuple())}.{whole.microsecond:06d}"
 
 
+def _readable(markup: re.Match[str]) -> str:
+    target, _, label = markup.group(1).partition("|")
+    if target.startswith("@"):  # A person.
+        return "@" + (label or target[1:])
+    if target.startswith("#"):  # A channel.
+        return "#" + (label or target[1:])
+    if target.startswith("!"):  # @here and its kin, a user group, a date.
+        command = target[1:]
+        word = command.split("^", 1)[0]
+        if word in EVERYONE:
+            return EVERYONE[word]
+        return label or "@" + command.rsplit("^", 1)[-1]
+    # A link. When its text is the address, as Slack writes a link it found, show it once.
+    bare = SCHEME.sub("", target)
+    if not label:
+        return bare if target.lower().startswith("mailto:") else target
+    if label in (target, bare):
+        return label
+    return f"{label} ({target})"
+
+
+def plain(text: str) -> str:
+    """A message's words as its author sees them, from the way Slack stores them.
+
+    A mention becomes @ and the member's ID, a channel its name, a link its
+    text and address, and an escaped character the character itself.
+    """
+    readable = MARKUP.sub(_readable, text)
+    return ESCAPED.sub(lambda escaped: UNESCAPED[escaped.group(1)], readable)
+
+
 def written(channel: str, raw: object) -> ChannelMessage | None:
     """A message a person wrote, from Slack's description of it. None for anything else."""
     if not isinstance(raw, dict):
@@ -167,13 +206,16 @@ def written(channel: str, raw: object) -> ChannelMessage | None:
     at = ts_time(ts)
     if not (isinstance(user, str) and isinstance(text, str) and isinstance(ts, str)):
         return None
-    if at is None or not text.strip():
+    if at is None:
+        return None
+    words = plain(text)
+    if not words.strip():
         return None
     edited = raw.get("edited")
     return ChannelMessage(
         channel=channel,
         author_id=user,
-        text=text,
+        text=words,
         ts=ts,
         at=at,
         changed_at=ts_time(edited.get("ts")) if isinstance(edited, dict) else None,
