@@ -9,8 +9,11 @@ runs on a worker thread.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import threading
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, TypeVar
 
 from slack_sdk import WebClient
@@ -22,13 +25,27 @@ from slack_sdk.web import SlackResponse
 
 from hygienebot.connectors.base import Health
 from hygienebot.connectors.slack_manifest import BOT_SCOPES
-from hygienebot.ports import ChatAction, ChatIdentity, PortError, SentMessage
+from hygienebot.ports import (
+    ChannelEvent,
+    ChannelMessage,
+    ChatAction,
+    ChatIdentity,
+    PortError,
+    SentMessage,
+)
 
 BOT_TOKEN_PREFIX = "xoxb-"  # noqa: S105 - how a bot token starts, not a token
 APP_TOKEN_PREFIX = "xapp-"  # noqa: S105 - how an app-level token starts, not a token
 SLACK_API = "https://slack.com/api/"
 REQUEST_SECONDS = 15
 GREETING_SECONDS = 15.0
+PAGE_SIZE = 200
+MAX_PAGES = 50
+# A thread can begin before the moment history is wanted from and still have
+# newer replies. This is how far back the bot looks for where threads begin.
+THREAD_LOOKBACK = timedelta(days=3)
+# Kinds of message a person writes. Every other kind is Slack or an app speaking.
+PERSON_SUBTYPES = frozenset({"thread_broadcast", "file_share", "me_message"})
 
 FIX_COPY_AGAIN = (
     "Copy the Bot User OAuth Token again from the app's OAuth & Permissions page, then test again."
@@ -45,6 +62,7 @@ FIX_SOCKET_MODE = (
 MEMBER_ID_HELP = (
     "Copy the member ID from the person's Slack profile: the three dots, then Copy member ID."
 )
+INVITE_THE_BOT = "In that channel, type /invite and choose the bot."
 
 # What Slack's error codes mean for the person setting the bot up.
 BOT_TOKEN_ERRORS: dict[str, tuple[str, str]] = {
@@ -72,7 +90,24 @@ MESSAGE_ERRORS: dict[str, tuple[str, str]] = {
     "channel_not_found": ("Slack could not open a conversation with that member.", MEMBER_ID_HELP),
 }
 
+HISTORY_ERRORS: dict[str, tuple[str, str]] = {
+    "not_in_channel": ("The bot is not in the standup channel.", INVITE_THE_BOT),
+    "channel_not_found": (
+        "Slack has no channel with that ID that the bot can see.",
+        "Check the channel ID given to `hygienebot team set`. If the channel is private, "
+        "add the bot to it first: in the channel, type /invite and choose the bot.",
+    ),
+}
+
 T = TypeVar("T")
+
+
+class SlackRefused(PortError):
+    """Slack answered, and the answer was no. `code` is Slack's own name for the reason."""
+
+    def __init__(self, message: str, fix: str | None = None, *, code: str = "") -> None:
+        super().__init__(message, fix)
+        self.code = code
 
 
 def _field(response: SlackResponse, name: str) -> str:
@@ -99,20 +134,80 @@ def message_blocks(text: str, actions: Sequence[ChatAction]) -> list[dict[str, A
     return blocks
 
 
-def person_message(event: object) -> tuple[str, str, str] | None:
-    """Channel, author and text of a message a person wrote, or None for anything else.
+def ts_time(ts: object) -> datetime | None:
+    """The moment one of Slack's message names stands for, or None when it is not one."""
+    if not isinstance(ts, str):
+        return None
+    seconds, _, fraction = ts.partition(".")
+    if not (seconds.isascii() and seconds.isdigit()):
+        return None
+    if fraction and not (fraction.isascii() and fraction.isdigit()):
+        return None
+    try:
+        whole = datetime.fromtimestamp(int(seconds), UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return whole + timedelta(microseconds=int(fraction.ljust(6, "0")[:6] or 0))
 
-    Edits, deletions, joins and anything a bot posted, this bot included, are
-    not standup updates.
+
+def time_ts(moment: datetime) -> str:
+    """A moment the way Slack names messages, exact to the microsecond."""
+    whole = moment.astimezone(UTC)
+    return f"{calendar.timegm(whole.utctimetuple())}.{whole.microsecond:06d}"
+
+
+def written(channel: str, raw: object) -> ChannelMessage | None:
+    """A message a person wrote, from Slack's description of it. None for anything else."""
+    if not isinstance(raw, dict):
+        return None
+    subtype = raw.get("subtype")
+    if (subtype and subtype not in PERSON_SUBTYPES) or raw.get("bot_id"):
+        return None
+    user, text, ts = raw.get("user"), raw.get("text"), raw.get("ts")
+    at = ts_time(ts)
+    if not (isinstance(user, str) and isinstance(text, str) and isinstance(ts, str)):
+        return None
+    if at is None or not text.strip():
+        return None
+    edited = raw.get("edited")
+    return ChannelMessage(
+        channel=channel,
+        author_id=user,
+        text=text,
+        ts=ts,
+        at=at,
+        changed_at=ts_time(edited.get("ts")) if isinstance(edited, dict) else None,
+    )
+
+
+def channel_event(event: object) -> ChannelEvent | None:
+    """What one of Slack's message events says happened to a person's message.
+
+    None for everything else: joins, topic changes, and anything a bot posted,
+    this bot included.
     """
     if not isinstance(event, dict) or event.get("type") != "message":
         return None
-    if event.get("subtype") or event.get("bot_id"):
+    channel = event.get("channel")
+    if not isinstance(channel, str):
         return None
-    channel, user, text = event.get("channel"), event.get("user"), event.get("text")
-    if not (isinstance(channel, str) and isinstance(user, str) and isinstance(text, str)):
-        return None
-    return (channel, user, text) if text.strip() else None
+    subtype = event.get("subtype")
+    if subtype == "message_deleted":
+        ts = event.get("deleted_ts")
+        at = ts_time(ts)
+        if not isinstance(ts, str) or at is None:
+            return None
+        gone = ChannelMessage(channel=channel, author_id="", text="", ts=ts, at=at)
+        return ChannelEvent("deleted", gone)
+    if subtype == "message_changed":
+        message = written(channel, event.get("message"))
+        # Slack also reports a change when it adds a link preview or counts a
+        # reply. Only a change with an edit time is the author's own.
+        if message is None or message.changed_at is None:
+            return None
+        return ChannelEvent("edited", message)
+    message = written(channel, event)
+    return None if message is None else ChannelEvent("posted", message)
 
 
 def granted_scopes(response: SlackResponse) -> set[str] | None:
@@ -205,26 +300,70 @@ class SlackChat:
             BOT_TOKEN_ERRORS | MESSAGE_ERRORS,
         )
 
+    async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
+        errors = BOT_TOKEN_ERRORS | HISTORY_ERRORS
+        found: dict[str, ChannelMessage] = {}
+        threads: dict[str, None] = {}
+
+        def keep(raw: object) -> None:
+            message = written(channel, raw)
+            if message is not None and message.at > since:
+                found.setdefault(message.ts, message)
+
+        for raw in await self._pages(
+            self._client.conversations_history,
+            errors,
+            channel=channel,
+            oldest=time_ts(since - THREAD_LOOKBACK),
+            limit=PAGE_SIZE,
+        ):
+            keep(raw)
+            if not isinstance(raw, dict):
+                continue
+            # Replies are not in this listing. The message they hang under says
+            # when the newest one was written.
+            latest, ts = ts_time(raw.get("latest_reply")), raw.get("ts")
+            if latest is not None and latest > since and isinstance(ts, str):
+                threads[ts] = None
+
+        for thread in threads:
+            try:
+                replies = await self._pages(
+                    self._client.conversations_replies,
+                    errors,
+                    channel=channel,
+                    ts=thread,
+                    oldest=time_ts(since),
+                    limit=PAGE_SIZE,
+                )
+            except SlackRefused as error:
+                if error.code == "thread_not_found":
+                    continue  # Deleted while the bot was looking.
+                raise
+            for raw in replies:
+                keep(raw)
+        return sorted(found.values(), key=lambda message: message.at)
+
     def listen(
         self,
         on_action: Callable[[str, str, str], None],
-        on_message: Callable[[str, str, str], None] | None = None,
+        on_event: Callable[[ChannelEvent], None] | None = None,
     ) -> SocketModeClient:
         """Hold a Socket Mode connection open and pass on what arrives over it.
 
         `on_action` gets a pressed button's id, its value and the member who
-        pressed it. `on_message` gets the channel, the author and the text of a
-        message a person wrote. Slack is told at once that each one arrived,
+        pressed it. `on_event` gets each thing that happens to a message a
+        person wrote in a channel. Slack is told at once that each one arrived,
         before any work starts.
         """
 
         def on_request(client: Any, request: SocketModeRequest) -> None:
             client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))
             payload = request.payload if isinstance(request.payload, dict) else {}
-            if request.type == "events_api" and on_message is not None:
-                written = person_message(payload.get("event"))
-                if written is not None:
-                    on_message(*written)
+            if request.type == "events_api":
+                happened = channel_event(payload.get("event"))
+                if happened is not None and on_event is not None:
+                    on_event(happened)
                 return
             if request.type != "interactive" or payload.get("type") != "block_actions":
                 return
@@ -270,6 +409,25 @@ class SlackChat:
 
     # --- internals -------------------------------------------------------------
 
+    async def _pages(
+        self,
+        method: Callable[..., SlackResponse],
+        known: dict[str, tuple[str, str]],
+        **arguments: object,
+    ) -> list[object]:
+        """Every message of a listing that Slack hands out a page at a time."""
+        messages: list[object] = []
+        cursor: str | None = None
+        for _page in range(MAX_PAGES):
+            reply = await self._ask(partial(method, cursor=cursor, **arguments), known)
+            batch = reply.get("messages")
+            messages += batch if isinstance(batch, list) else []
+            more = reply.get("response_metadata")
+            cursor = more.get("next_cursor") if isinstance(more, dict) else None
+            if not cursor:
+                return messages
+        raise PortError("Slack listed more of the channel's history than the bot reads at once.")
+
     async def _ask(self, call: Callable[[], T], known: dict[str, tuple[str, str]]) -> T:
         """Run one call to Slack on a worker thread and put its failure in plain words."""
         try:
@@ -280,13 +438,13 @@ class SlackChat:
             if code == "missing_scope":
                 needed = error.response.get("needed")
                 detail = f": {needed}" if isinstance(needed, str) and needed else ""
-                raise PortError(
-                    f"The Slack app is missing a permission{detail}.", UPDATE_MANIFEST
+                raise SlackRefused(
+                    f"The Slack app is missing a permission{detail}.", UPDATE_MANIFEST, code=code
                 ) from error
             if code in known:
                 summary, fix = known[code]
-                raise PortError(summary, fix) from error
-            raise PortError(f"Slack refused the request ({code}).") from error
+                raise SlackRefused(summary, fix, code=code) from error
+            raise SlackRefused(f"Slack refused the request ({code}).", code=code) from error
         except SocketNotGreeted as error:
             raise PortError(
                 "Slack accepted the connection but sent no greeting over it.",

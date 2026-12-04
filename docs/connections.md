@@ -192,9 +192,11 @@ The message arrives under **Apps** in Slack, from the bot.
 
 ### What the Slack connection does
 
-With `hygienebot serve` running, the bot keeps a Socket Mode connection open. It reads each message a person writes in the team's standup channel, and acts on each Accept or Reject under its own messages. It reads only channels it was added to, and ignores edits, joins and anything a bot posted. [Detection](detection.md) describes what it does with an update.
+With `hygienebot serve` running, the bot keeps a Socket Mode connection open. Over it arrive the messages people write in the team's standup channel, their edits and deletions, and each Accept or Reject pressed under the bot's own messages. The bot reads only channels it was added to, and ignores joins and anything a bot posted.
 
-It does not yet wait for a standup to settle before reading it, catch up on messages it missed while it was off, or take a note with a Reject.
+When it starts, and every 15 minutes after that, the bot also asks Slack for the channel's recent history and for the replies in its threads, to take in whatever did not arrive over the connection. Both calls use the two history permissions above. If the bot was never added to the standup channel, `serve` says so: type `/invite` in the channel and choose the bot.
+
+[Detection](detection.md) describes what the bot does with what it reads. It does not yet take a note with a Reject.
 
 ## Jira Cloud
 
@@ -205,7 +207,7 @@ Use a dedicated account for the bot, so its changes are easy to tell apart, and 
 
 From the environment, the settings are `HYGIENEBOT_JIRA_SITE_URL`, `HYGIENEBOT_JIRA_EMAIL` and `HYGIENEBOT_JIRA_AUTH`, and the token is `HYGIENEBOT_JIRA_API_TOKEN`.
 
-The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, and create an issue. Nothing in the bot calls those two yet except test setup; applying an accepted proposal is the next piece.
+The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, and create an issue. An accepted proposal uses the first, and setting up a test team uses the second.
 
 A scoped token, which a service account always has, must call Atlassian's gateway instead of the site. Choose `service_account` as the sign-in method and the client finds the right address itself.
 

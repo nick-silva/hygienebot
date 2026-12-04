@@ -153,3 +153,9 @@ D-020 later changed how the GPU is freed: by stopping the listed containers inst
 *2026-12-01.* Setup in milestone M0 is `hygienebot connect` in a terminal. The wizard in the browser, with its setup code and sign-in by Slack link, moves to milestone M2.
 
 **Why.** The terminal steps already take a clean machine to a test message, which is what M0 has to prove. The first real proposal, in M1, is the riskiest and most distinctive part of the project, so it comes before a second way to do setup.
+
+## D-026 A standup is stored first and read per person, after a quiet period
+
+*2026-12-04.* The bot stores each message from the standup channel as it arrives. It reads one person's messages together once that person has written nothing new for five minutes, a length the team can change. It reads messages of their own and replies in threads alike, so a team does not have to say which it uses. A message that could not be read within three days is given up, and the words of a message are deleted 90 days after it was written. Those two lengths are fixed for now.
+
+**Why.** People post an update in pieces and correct it afterwards. Reading each message as it lands asks about half a thought, and asks twice. Waiting for each person, not for the whole channel, means one slow writer delays nobody else. Storing before reading is what lets the bot stop, lose its model or lose its network without losing an update: the stored messages are simply read later. Three days covers a weekend, and after that the words rarely describe the ticket any more. Reading at a set time of day, which the requirements also allow, waits until a team asks for it.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import urllib.error
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -26,11 +27,14 @@ from hygienebot.connectors.base import HealthStatus
 from hygienebot.connectors.factory import Misconfigured, connectors_from_env
 from hygienebot.connectors.registry import default_registry
 from hygienebot.connectors.slack import (
+    THREAD_LOOKBACK,
     SlackChat,
     SocketNotGreeted,
+    channel_event,
     granted_scopes,
     open_socket_once,
-    person_message,
+    time_ts,
+    ts_time,
 )
 from hygienebot.connectors.slack_manifest import (
     BOT_SCOPES,
@@ -40,7 +44,7 @@ from hygienebot.connectors.slack_manifest import (
     manifest_yaml,
 )
 from hygienebot.datahome.models import EventRow
-from hygienebot.ports import ChatIdentity, PortError
+from hygienebot.ports import ChannelEvent, ChannelMessage, ChatIdentity, PortError
 from hygienebot.redaction import redact
 from hygienebot.runtime import open_runtime
 from tests.slackstub import (
@@ -507,30 +511,114 @@ def test_hello_without_a_slack_connection_says_so(
 
 # --- what arrives over the connection -------------------------------------------
 
+CHANNEL = "C00000000"
+NINE = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 
-def test_only_a_message_a_person_wrote_counts_as_an_update() -> None:
-    written = {"type": "message", "channel": "C00000000", "user": MEMBER, "text": "ATL-1 is done"}
-    assert person_message(written) == ("C00000000", MEMBER, "ATL-1 is done")
+
+def minutes(count: int) -> timedelta:
+    return timedelta(minutes=count)
+
+
+def said(text: str, at: datetime, *, user: str = MEMBER, **more: Any) -> dict[str, Any]:
+    """A message as Slack describes one."""
+    return {"type": "message", "user": user, "text": text, "ts": time_ts(at), **more}
+
+
+def test_a_message_name_is_a_moment_exact_to_the_microsecond() -> None:
+    assert ts_time("1700000000.000100") == datetime(2023, 11, 14, 22, 13, 20, 100, tzinfo=UTC)
+    assert ts_time("1700000000") == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+    for name in ("1700000000.000100", "1767603600.123456", "1.000001"):
+        moment = ts_time(name)
+        assert moment is not None
+        assert time_ts(moment) == name
+    # Another time zone names the same moment.
+    assert time_ts(NINE.astimezone(timezone(timedelta(hours=2)))) == time_ts(NINE)
+    for junk in (None, 1700000000, "", "soon", "17e8", "1700000000.x", "-5.000001", "9" * 40):
+        assert ts_time(junk) is None
+
+
+def test_a_message_a_person_wrote_arrives_as_posted() -> None:
+    written = {**said("ATL-1 is done", NINE), "channel": CHANNEL}
+    message = ChannelMessage(
+        channel=CHANNEL, author_id=MEMBER, text="ATL-1 is done", ts=time_ts(NINE), at=NINE
+    )
+    assert channel_event(written) == ChannelEvent("posted", message)
+    # A reply in a thread, a reply also sent to the channel, and a file with words
+    # are all a person writing.
+    assert channel_event({**written, "thread_ts": time_ts(NINE - minutes(5))}) is not None
+    assert channel_event({**written, "subtype": "thread_broadcast"}) is not None
+    assert channel_event({**written, "subtype": "file_share"}) is not None
+
     for other in (
-        {**written, "subtype": "message_changed"},
         {**written, "subtype": "channel_join"},
+        {**written, "subtype": "bot_message"},
         {**written, "bot_id": "B00000000"},
         {**written, "text": "   "},
+        {**written, "ts": "not a time"},
         {**written, "type": "reaction_added"},
-        {"type": "message", "channel": "C00000000", "text": "no author"},
+        {"type": "message", "channel": CHANNEL, "text": "no author", "ts": time_ts(NINE)},
+        said("no channel", NINE),
         None,
         "message",
     ):
-        assert person_message(other) is None
+        assert channel_event(other) is None
+
+
+def test_an_edit_arrives_with_the_new_words_and_when_they_were_changed() -> None:
+    later = NINE + minutes(3)
+    inner = said("ATL-1 is in review", NINE, edited={"user": MEMBER, "ts": time_ts(later)})
+    changed = {
+        "type": "message",
+        "subtype": "message_changed",
+        "channel": CHANNEL,
+        "ts": time_ts(later),
+        "message": inner,
+        "previous_message": said("ATL-1 is done", NINE),
+    }
+    assert channel_event(changed) == ChannelEvent(
+        "edited",
+        ChannelMessage(
+            channel=CHANNEL,
+            author_id=MEMBER,
+            text="ATL-1 is in review",
+            ts=time_ts(NINE),
+            at=NINE,
+            changed_at=later,
+        ),
+    )
+    # Slack reports a change for a link preview or a new reply too. The author
+    # edited nothing, so there is no edit time and nothing to pass on.
+    assert channel_event({**changed, "message": said("ATL-1 is done", NINE)}) is None
+    # Nor is a bot's edit of its own message anyone's update.
+    assert channel_event({**changed, "message": {**inner, "bot_id": "B00000000"}}) is None
+    assert channel_event({**changed, "message": None}) is None
+
+
+def test_a_deletion_names_the_message_that_went() -> None:
+    gone = {
+        "type": "message",
+        "subtype": "message_deleted",
+        "channel": CHANNEL,
+        "ts": time_ts(NINE + minutes(4)),
+        "deleted_ts": time_ts(NINE),
+    }
+    event = channel_event(gone)
+    assert event is not None
+    assert (event.kind, event.message.channel, event.message.ts) == (
+        "deleted",
+        CHANNEL,
+        time_ts(NINE),
+    )
+    assert channel_event({**gone, "deleted_ts": None}) is None
 
 
 def test_the_listener_acknowledges_first_and_sorts_what_arrives(
     fake_socket: type[FakeSocket],
 ) -> None:
     pressed: list[tuple[str, str, str]] = []
-    said: list[tuple[str, str, str]] = []
+    happened: list[ChannelEvent] = []
     chat = SlackChat(BOT_TOKEN, APP_TOKEN)
-    chat.listen(lambda *press: pressed.append(press), lambda *message: said.append(message))
+    chat.listen(lambda *press: pressed.append(press), happened.append)
     (handler,) = fake_socket.made[0].socket_mode_request_listeners
     acks: list[str] = []
     client = SimpleNamespace(send_socket_mode_response=lambda reply: acks.append(reply.envelope_id))
@@ -538,7 +626,7 @@ def test_the_listener_acknowledges_first_and_sorts_what_arrives(
     def arrive(kind: str, payload: dict[str, Any]) -> None:
         handler(client, SimpleNamespace(type=kind, envelope_id=f"e{len(acks)}", payload=payload))
 
-    event = {"type": "message", "channel": "C00000000", "user": MEMBER, "text": "ATL-1 is done"}
+    event = {**said("ATL-1 is done", NINE), "channel": CHANNEL}
     arrive("events_api", {"event": event})
     arrive("events_api", {"event": {**event, "bot_id": "B00000000"}})
     arrive(
@@ -553,5 +641,114 @@ def test_the_listener_acknowledges_first_and_sorts_what_arrives(
     arrive("slash_commands", {})
 
     assert acks == ["e0", "e1", "e2", "e3", "e4"]  # Everything is acknowledged.
-    assert said == [("C00000000", MEMBER, "ATL-1 is done")]
+    assert [(e.kind, e.message.author_id, e.message.text) for e in happened] == [
+        ("posted", MEMBER, "ATL-1 is done")
+    ]
     assert pressed == [("proposal.accept", "7", MEMBER)]
+
+
+def test_a_listener_with_nobody_to_tell_still_acknowledges(fake_socket: type[FakeSocket]) -> None:
+    SlackChat(BOT_TOKEN, APP_TOKEN).listen(lambda *_press: None)
+    (handler,) = fake_socket.made[0].socket_mode_request_listeners
+    acks: list[str] = []
+    client = SimpleNamespace(send_socket_mode_response=lambda reply: acks.append(reply.envelope_id))
+    event = {**said("ATL-1 is done", NINE), "channel": CHANNEL}
+    handler(client, SimpleNamespace(type="events_api", envelope_id="e0", payload={"event": event}))
+    assert acks == ["e0"]
+
+
+# --- catching up from the channel's history -------------------------------------
+
+
+async def test_history_is_what_people_wrote_since_then_oldest_first(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    fake.page_size = 2  # Slack hands a long listing out a page at a time.
+    fake.history = [
+        said("Before the bot stopped.", NINE - minutes(1)),
+        said("First.", NINE + minutes(1)),
+        said("joined the channel", NINE + minutes(2), subtype="channel_join"),
+        said("A reminder from an app.", NINE + minutes(3), bot_id="B00000000"),
+        said("Second, by someone else.", NINE + minutes(4), user="U00000001"),
+        said(
+            "Third, reworded.",
+            NINE + minutes(5),
+            edited={"user": MEMBER, "ts": time_ts(NINE + minutes(6))},
+        ),
+    ]
+
+    found = await chat.channel_history(CHANNEL, NINE)
+
+    assert [(m.author_id, m.text) for m in found] == [
+        (MEMBER, "First."),
+        ("U00000001", "Second, by someone else."),
+        (MEMBER, "Third, reworded."),
+    ]
+    assert [m.at for m in found] == [NINE + minutes(1), NINE + minutes(4), NINE + minutes(5)]
+    assert found[2].changed_at == NINE + minutes(6)
+    assert all(m.channel == CHANNEL for m in found)
+    # Three pages were asked for, each with the bot token, and each from far
+    # enough back to find the start of a thread that is still being replied to.
+    assert fake.methods() == ["conversations.history"] * 3
+    assert all(token == BOT_TOKEN for _method, token, _arguments in fake.calls)
+    assert {arguments["oldest"] for _m, _t, arguments in fake.calls} == {
+        time_ts(NINE - THREAD_LOOKBACK)
+    }
+    assert [arguments.get("cursor") for _m, _t, arguments in fake.calls] == [None, "2", "4"]
+
+
+async def test_history_includes_replies_under_an_older_message(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    parent = time_ts(NINE - minutes(30))
+    reply = said("ATL-2 is done.", NINE + minutes(2), thread_ts=parent)
+    aloud = said("Also sent to the channel.", NINE + minutes(3), subtype="thread_broadcast")
+    fake.history = [
+        said(
+            "Standup thread for today.", NINE - minutes(30), latest_reply=time_ts(NINE + minutes(3))
+        ),
+        said("An old thread.", NINE - minutes(90), latest_reply=time_ts(NINE - minutes(80))),
+        aloud,
+    ]
+    fake.threads[parent] = [said("An early reply.", NINE - minutes(20)), reply, aloud]
+
+    found = await chat.channel_history(CHANNEL, NINE)
+
+    # The thread's first message and its early reply were written before, and
+    # the reply that is in both listings comes back once.
+    assert [m.text for m in found] == ["ATL-2 is done.", "Also sent to the channel."]
+    # Only the thread with a newer reply was opened, and only for what is newer.
+    replies = [arguments for method, _t, arguments in fake.calls if method.endswith("replies")]
+    assert [(asked["ts"], asked["oldest"]) for asked in replies] == [(parent, time_ts(NINE))]
+
+
+async def test_history_comes_back_whole_or_not_at_all(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    fake.history = [
+        said("Thread.", NINE - minutes(5), latest_reply=time_ts(NINE + minutes(1))),
+        said("Top-level.", NINE + minutes(2)),
+    ]
+
+    # A thread that was deleted while the bot was looking is passed over.
+    fake.errors["conversations.replies"] = {"error": "thread_not_found"}
+    assert [m.text for m in await chat.channel_history(CHANNEL, NINE)] == ["Top-level."]
+
+    # Anything else stops the whole read, so that nothing is taken for complete.
+    fake.errors["conversations.replies"] = {"error": "ratelimited"}
+    with pytest.raises(PortError, match="slow down"):
+        await chat.channel_history(CHANNEL, NINE)
+
+    for code, summary, fix in (
+        ("not_in_channel", "The bot is not in the standup channel.", "/invite"),
+        ("channel_not_found", "no channel with that ID", "hygienebot team set"),
+        ("invalid_auth", "did not accept the bot token", "OAuth & Permissions"),
+    ):
+        fake.errors["conversations.history"] = {"error": code}
+        with pytest.raises(PortError, match=summary) as caught:
+            await chat.channel_history(CHANNEL, NINE)
+        assert caught.value.fix is not None
+        assert fix in caught.value.fix

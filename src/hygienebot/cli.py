@@ -17,9 +17,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -44,7 +44,7 @@ from hygienebot.connectors.slack_manifest import (
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
-from hygienebot.detection import Statement, detect_status_drift, score
+from hygienebot.detection import score
 from hygienebot.detection.run import detect_in_scenario
 from hygienebot.gpuguard import (
     GUARDED_RUN_ENV,
@@ -64,8 +64,14 @@ from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.services.connections import ConnectionView
 from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
-from hygienebot.services.proposals import ProposalError, ProposalState
-from hygienebot.services.team import Person, Team
+from hygienebot.services.proposals import ProposalError
+from hygienebot.services.standup import StandupReader
+from hygienebot.services.team import (
+    DEFAULT_QUIET_SECONDS,
+    LONGEST_QUIET_SECONDS,
+    Person,
+    Team,
+)
 
 STATUS_MARKS = {
     HealthStatus.OK: "[OK]     ",
@@ -93,6 +99,7 @@ EXIT_HANDBACK = 4
 EXIT_NOT_STARTED = 126
 EXIT_NOT_FOUND = 127
 INTERRUPT_GRACE_SECONDS = 30
+TICK_SECONDS = 2.0
 
 
 def say(text: str = "") -> None:
@@ -403,6 +410,19 @@ def run_eval(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def quiet_seconds(text: str) -> int:
+    """The quiet period as typed on the command line."""
+    try:
+        seconds = int(text)
+    except ValueError:
+        seconds = -1
+    if not 0 <= seconds <= LONGEST_QUIET_SECONDS:
+        raise argparse.ArgumentTypeError(
+            f"give a number of seconds from 0 to {LONGEST_QUIET_SECONDS}, not {text}"
+        )
+    return seconds
+
+
 def run_team_set(args: argparse.Namespace) -> int:
     """Save the team: its project, its channel, and who is who in Slack and Jira."""
     runtime = open_runtime(Settings.from_env())
@@ -428,6 +448,7 @@ def run_team_set(args: argparse.Namespace) -> int:
             channel=args.channel,
             owner_chat_id=args.owner,
             people=tuple(people),
+            quiet_seconds=args.quiet_seconds,
         )
         runtime.team.save(team, actor="team set")
         say(f"Saved: project {team.project}, {len(people)} person(s) matched in Jira.")
@@ -439,8 +460,21 @@ def run_team_set(args: argparse.Namespace) -> int:
         runtime.close()
 
 
-def live_parts(runtime: Runtime) -> tuple[Team, ProposalFlow] | None:
-    """The team and the flow for a real install, or None with the reason printed."""
+@dataclass(frozen=True)
+class Live:
+    """What a real install needs to read updates and act on answers."""
+
+    team: Team
+    chat: ChatPort
+    flow: ProposalFlow
+    reader: StandupReader
+
+
+def live_parts(runtime: Runtime, *, quiet: int | None = None) -> Live | None:
+    """The team, the flow and the reader for a real install, or None with the reason printed.
+
+    `quiet` replaces the team's quiet period, in seconds, for this run only.
+    """
     team = runtime.team.get()
     chat, tracker = runtime.connectors.get("slack"), runtime.connectors.get("jira")
     if team is None:
@@ -451,57 +485,30 @@ def live_parts(runtime: Runtime) -> tuple[Team, ProposalFlow] | None:
             "Slack and Jira must both be connected. Run `hygienebot doctor` to see what is missing."
         )
         return None
+    model = runtime.connectors.get("llm")
     flow = ProposalFlow(runtime.proposals, cast(ChatPort, chat), cast(TrackerPort, tracker))
-    return team, flow
-
-
-async def process_update(
-    runtime: Runtime, team: Team, flow: ProposalFlow, model: ModelPort, speaker: str, text: str
-) -> None:
-    """One person's update: find what Jira is missing, store it, and ask each owner."""
-    found = await detect_status_drift(
-        [Statement(author_id=speaker, text=text)],
-        cast(TrackerPort, runtime.connectors["jira"]),
-        model,
-        project=team.project,
-        tracker_id=team.tracker_id,
-        chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
-        owner_id=team.owner_chat_id,
+    reader = StandupReader(
+        team,
+        runtime.capture,
+        runtime.proposals,
+        flow,
+        cast(TrackerPort, tracker),
+        cast(ModelPort, model) if hasattr(model, "complete") else None,
+        runtime.clock,
+        quiet=timedelta(seconds=team.quiet_seconds if quiet is None else quiet),
+        report=say,
     )
-    if not found:
-        say("Nothing to ask about: the update matches Jira, or says nothing about a ticket.")
-    for proposal in found:
-        line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
-        if not proposal.to:
-            say(f"{line}. Not sent: the ticket's owner is not on the team list.")
-            continue
-        stored = runtime.proposals.record(proposal)
-        if stored is None:
-            say(f"{line}. Not sent: this was asked before.")
-            continue
-        after = await flow.send(stored)
-        if after.state is ProposalState.SENT:
-            say(f"{line}. Asked {proposal.to} by direct message.")
-        else:
-            say(f"{line}. Not sent: {after.note}")
+    return Live(team=team, chat=cast(ChatPort, chat), flow=flow, reader=reader)
 
 
 def run_standup(args: argparse.Namespace) -> int:
     """Take one person's standup update, find what Jira is missing, and ask its owner."""
     runtime = open_runtime(Settings.from_env())
     try:
-        parts = live_parts(runtime)
-        model = runtime.connectors.get("llm")
-        if parts is None:
+        live = live_parts(runtime)
+        if live is None:
             return 1
-        if not hasattr(model, "complete"):
-            say("No usable model is connected. Run `hygienebot connect llm` first.")
-            return 1
-        team, flow = parts
-
-        asyncio.run(
-            process_update(runtime, team, flow, cast(ModelPort, model), args.speaker, args.text)
-        )
+        asyncio.run(live.reader.read(args.speaker, args.text))
         return 0
     except PortError as error:
         say(f"Stopped. {error}")
@@ -512,34 +519,21 @@ def run_standup(args: argparse.Namespace) -> int:
         runtime.close()
 
 
-def run_serve(_args: argparse.Namespace) -> int:
+async def follow(reader: StandupReader, chat: ChatPort, *, pause: float = TICK_SECONDS) -> None:
+    """Do the bot's standing work, round after round, until it is stopped."""
+    while True:
+        await reader.tick(chat)
+        await asyncio.sleep(pause)
+
+
+def run_serve(args: argparse.Namespace) -> int:
     """Stay connected to Slack: read the standup channel, and act on each answer."""
     runtime = open_runtime(Settings.from_env())
     try:
-        parts = live_parts(runtime)
-        if parts is None:
+        live = live_parts(runtime, quiet=args.quiet_seconds)
+        if live is None:
             return 1
-        team, flow = parts
-        model = runtime.connectors.get("llm")
-        busy = threading.Lock()
-
-        def on_message(channel: str, user_id: str, text: str) -> None:
-            if channel != team.channel:
-                return
-            if not hasattr(model, "complete"):
-                say("A standup update arrived, but no usable model is connected to read it.")
-                return
-            # One update at a time: the local model and the database both prefer it.
-            with busy:
-                say(f"Update from {user_id} in the standup channel.")
-                try:
-                    asyncio.run(
-                        process_update(runtime, team, flow, cast(ModelPort, model), user_id, text)
-                    )
-                except PortError as error:
-                    say(f"Not read. {error}")
-                    if error.fix:
-                        say(f"Fix: {error.fix}")
+        flow = live.flow
 
         def on_action(action_id: str, value: str, user_id: str) -> None:
             if action_id not in (ACCEPT, REJECT) or not value.isdigit():
@@ -550,11 +544,11 @@ def run_serve(_args: argparse.Namespace) -> int:
                 outcome = f"not carried out. {error}"
             say(f"Proposal {value}, {action_id.rpartition('.')[2]} by {user_id}: {outcome}")
 
-        socket = cast(Any, runtime.connectors["slack"]).listen(on_action, on_message)
+        # Listen first and catch up second, so nothing falls between the two.
+        socket = cast(Any, live.chat).listen(on_action, live.reader.heard)
         say("Listening to the standup channel and for answers in Slack. Ctrl+C stops it.")
         try:
-            while True:
-                time.sleep(1)
+            asyncio.run(follow(live.reader, live.chat))
         except KeyboardInterrupt:
             say("Stopped.")
         finally:
@@ -821,6 +815,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MEMBER_ID=NAME",
         help="a person: Slack member ID, then their name in Jira. Repeat for each",
     )
+    team_set.add_argument(
+        "--quiet-seconds",
+        type=quiet_seconds,
+        default=DEFAULT_QUIET_SECONDS,
+        metavar="SECONDS",
+        help="how long a person must have written nothing new before their update is "
+        f"read (default {DEFAULT_QUIET_SECONDS})",
+    )
     team_set.set_defaults(handler=run_team_set)
 
     standup = commands.add_parser(
@@ -831,6 +833,13 @@ def build_parser() -> argparse.ArgumentParser:
     standup.set_defaults(handler=run_standup)
 
     serve = commands.add_parser("serve", help="stay connected to Slack and act on each answer")
+    serve.add_argument(
+        "--quiet-seconds",
+        type=quiet_seconds,
+        metavar="SECONDS",
+        help="for this run only, read an update after this long without a new message, "
+        "instead of the team's own setting",
+    )
     serve.set_defaults(handler=run_serve)
 
     hello = commands.add_parser("hello", help="send yourself a test message in Slack")

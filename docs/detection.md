@@ -1,6 +1,30 @@
 # Detection
 
-Detection is how the bot finds a gap between what someone said and what the tracker shows. One kind of gap is built so far: status drift. Nothing is sent to anyone yet, and nothing is written to Jira. Today detection can only be run and measured.
+Detection is how the bot finds a gap between what someone said and what the tracker shows. One kind of gap is built so far: status drift. This page follows an update from the standup channel to a moved ticket.
+
+Detection and the direct message have been run against a real model, a real Jira site and a real Slack workspace. A button pressed in Slack, a message read live from the channel and the catch-up from its history have so far been run only against stand-ins.
+
+## Reading the standup channel
+
+With `hygienebot serve` running, the bot follows the team's standup channel.
+
+- **It keeps what the team writes.** A message from someone on the team list is stored the moment it arrives, whether it is a message of its own or a reply in a thread. Messages from anyone else, from bots and in other channels are not kept.
+- **It waits for the person to finish.** A person's messages are read together, as one update, once that person has written nothing new for the quiet period. That is five minutes unless the team sets another length. Each person is waited for separately, so one slow writer delays nobody else.
+- **An edit counts.** Editing a message before it has been read replaces its words and restarts the wait. A message deleted before it was read is forgotten. Once an update has been read, a later edit or deletion changes nothing.
+- **Stopping the bot loses nothing.** When it starts, and every 15 minutes while it runs, the bot compares the channel's history with what it holds and takes in whatever it missed. The first time it follows a channel it starts from that moment and reads nothing written earlier.
+- **Trouble is waited out.** If the model, Jira or Slack cannot be reached, what was written stays stored. The bot says what is wrong once, then tries again after one minute, after five, and every fifteen minutes from then on. A question that was found but could not be sent is sent once Slack answers again. One update that cannot be read does not hold up the others.
+- **Old words are not acted on.** A message the bot could not read within three days of its writing is given up.
+- **Raw text expires.** The words of a message are deleted 90 days after it was written. The quote inside a proposal stays with the proposal.
+
+The quiet period is saved with the rest of the team: add `--quiet-seconds 600` to `hygienebot team set`. To try another length for one run, start the bot with `hygienebot serve --quiet-seconds 20`.
+
+What this does not do yet:
+
+- Each question is still its own message. A person who gets three is not yet sent one digest.
+- A message deleted while the bot was off, before the bot had read it, is still read.
+- After time off, replies are found only in threads that began in the three days before the point the bot resumes from.
+- The three days and the 90 days cannot be changed.
+- Notes pasted in or sent to the bot directly are not read.
 
 ## Status drift
 
@@ -45,7 +69,9 @@ Three commands run this by hand today, against real connections:
 | `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
 | `hygienebot serve` | Stays connected to Slack, reads the standup channel, and acts on each Accept or Reject |
 
-`hygienebot serve` also reads the team's standup channel by itself. Each message a person writes there is treated as that person's update, one at a time. The `standup` command remains for trying an update by hand. With a local model on a shared graphics card, start it as `hygienebot gpu run -- hygienebot serve`, so the card is the bot's for as long as it listens.
+`hygienebot serve` reads the team's standup channel by itself, as described at the top of this page. The `standup` command remains for trying an update by hand: it reads the words at once, with no waiting.
+
+With a local model on a shared graphics card, start the bot as `hygienebot gpu run -- hygienebot serve`, so the card is the bot's for as long as it listens. Started without the guard, the bot still answers buttons and stores what people write. It reads those messages the next time it runs with the model.
 
 ## Measuring it
 

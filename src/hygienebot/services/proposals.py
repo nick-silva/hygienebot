@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import select
@@ -136,12 +137,18 @@ class ProposalService:
                 raise ProposalError(f"There is no proposal {proposal_id}.")
             return _stored(row)
 
-    def in_state(self, state: ProposalState) -> list[StoredProposal]:
+    def in_state(
+        self, state: ProposalState, *, untouched_since: datetime | None = None
+    ) -> list[StoredProposal]:
+        """Proposals in one state, oldest first.
+
+        With `untouched_since`, only those that have not changed since then.
+        """
+        query = select(ProposalRow).where(ProposalRow.state == state.value)
+        if untouched_since is not None:
+            query = query.where(ProposalRow.updated_at <= untouched_since)
         with self._sessions() as session:
-            rows = session.scalars(
-                select(ProposalRow).where(ProposalRow.state == state.value).order_by(ProposalRow.id)
-            )
-            return [_stored(row) for row in rows]
+            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
     def move(
         self,

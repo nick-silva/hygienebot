@@ -1,12 +1,12 @@
 # Architecture
 
-The bot is designed as one process: a chat connection, a web server, a scheduler and a detection engine, sharing one data directory. Today the data layer, the connection framework, the stand-ins, the web shell and the connectors for a local model and for Slack exist. The scheduler, the detection engine and the Jira connection do not yet. This page describes what exists, and the full design is in the [product requirements](prd/prd.md).
+The bot is designed as one process: a chat connection, a web server, a scheduler and a detection engine, sharing one data directory. Today the data layer, the connection framework, the stand-ins, the web shell, the connectors for Slack, Jira and a model, the first kind of detection and the listener that ties them together exist. The scheduler does not yet, and the web server shows only demo mode. This page describes what exists, and the full design is in the [product requirements](prd/prd.md).
 
 ## What exists today
 
 ```mermaid
 flowchart TB
-    cli["Command line<br/>demo, doctor, new-key"] --> runtime
+    cli["Command line<br/>demo, doctor, connect, serve"] --> runtime
     web["Web shell<br/>Connections, Demo team, /healthz"] --> runtime
     runtime["Runtime<br/>opens everything in order"] --> services["Services<br/>the one write path"]
     services --> datahome[("Data home<br/>SQLite file, snapshots, secret key")]
@@ -28,23 +28,24 @@ flowchart TB
 | Scenarios | `src/hygienebot/scenarios/` | Files that describe a small world and the proposals a correct bot would make. |
 | Services | `src/hygienebot/services/` | The only code that changes stored state. |
 | Web shell | `src/hygienebot/web/` | Server-rendered pages with strict security headers. |
-| Command line | `src/hygienebot/cli.py` | `demo`, `doctor` and `new-key`. |
+| Detection | `src/hygienebot/detection/` | Finds a gap between what someone said and what the tracker shows, and scores the result against a scenario. |
+| Command line | `src/hygienebot/cli.py` | Every command, from `demo` and `doctor` to `connect` and `serve`. |
 
 ## Rules the code follows
 
 **One data directory.** The database, snapshots and the secret key live under one path. The code never writes anywhere else. A deploy replaces code and leaves this directory alone, so nothing the team has taught the bot is lost in an upgrade.
 
-**One write path.** The web pages, the command line and, later, the chat handlers all change state through the same services, and secrets through the secret store. Nothing else writes to the database, so there is no second copy of anything to reconcile.
+**One write path.** The web pages, the command line and the listener all change state through the same services, and secrets through the secret store. Nothing else writes to the database, so there is no second copy of anything to reconcile.
 
-**Append history.** The `events` table is an append-only record of what happened, by whom and when. Today it records connection checks. Later milestones add every knowledge edit and every proposal, and build undo, audit and insights on it.
+**Append history.** The `events` table is an append-only record of what happened, by whom and when. Today it records connection checks, saved settings, messages sent, each step of a proposal and each standup update read. It holds no message text. Later milestones add every knowledge edit, and build undo, audit and insights on it.
 
-**Ports, not services.** Detection and routing will talk to the chat, tracker and model ports, never to Slack or Jira directly. A real connector and its stand-in implement the same port, so one scenario can drive a unit test, the demo and a live sandbox.
+**Ports, not services.** Detection and the listener talk to the chat, tracker and model ports, never to Slack or Jira directly. A real connector and its stand-in implement the same port, so one scenario can drive a unit test, the demo and a live sandbox.
 
 **Health checks say how to fix things.** A check returns a status, one plain sentence, and the fix when there is one. A check that crashes is reported as failing without repeating the error text, which could quote something sensitive.
 
 **Time is a dependency.** Code asks a clock for the time. Tests set and advance it, so staleness and expiry rules run without waiting.
 
-**The model is never trusted.** A model call returns output validated against a schema or raises an error. The model will never choose who receives a message and never write to the tracker.
+**The model is never trusted.** A model call returns output validated against a schema or raises an error. The model never chooses who receives a message and never writes to the tracker.
 
 ## Storage
 
@@ -57,6 +58,7 @@ One SQLite file in write-ahead-logging mode, through SQLAlchemy, with Alembic mi
 | `secrets` | Encrypted tokens and keys |
 | `events` | Append-only history |
 | `proposals` | Each change put to a person, and what became of it |
+| `channel_messages` | What the team wrote in the standup channel, until it is read and for 90 days after it was written |
 
 Datetimes are stored in UTC and always come back timezone-aware. A naive datetime is refused.
 
@@ -76,7 +78,15 @@ A connection's settings live in the `connections` table and its secrets in the `
 
 ## Slack
 
-The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. Its health check opens a Socket Mode connection, waits for Slack's greeting and closes it, which proves the path events will later travel. The checks have been run against a real workspace, and the automated tests use a stand-in for Slack's Web API. Holding a Socket Mode connection open and reading channels arrive in milestone M1. [Connections](connections.md) has the setup steps.
+The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. Its health check opens a Socket Mode connection, waits for Slack's greeting and closes it, which proves the path events will later travel. The checks have been run against a real workspace, and the automated tests use a stand-in for Slack's Web API. The connector can also hold a Socket Mode connection open, pass on what arrives over it, and read a channel's recent history. [Connections](connections.md) has the setup steps.
+
+## The listener
+
+`hygienebot serve` is the bot at work. It has two halves that share the database and nothing else.
+
+The Socket Mode connection runs on its own threads. Each event is acknowledged to Slack first. A message, an edit or a deletion in the standup channel is then written to `channel_messages` and nothing more, so taking a message in never waits on a model. A pressed button is carried out there and then, because it needs only Slack and Jira.
+
+The main thread does the standing work in rounds, a few seconds apart: compare the channel's history with what is stored, send any question that could not be sent earlier, and read the update of each person who has gone quiet. Reading is where the model is called, one update at a time. A failure in a round is reported once and retried later, with a longer wait after each failure in a row. [Detection](detection.md) describes the rules.
 
 ## The GPU guard
 

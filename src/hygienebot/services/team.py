@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
 
 from hygienebot.clock import Clock
@@ -12,6 +12,8 @@ from hygienebot.datahome.db import transaction
 from hygienebot.datahome.models import EventRow, MetaRow
 
 TEAM_KEY = "team"
+DEFAULT_QUIET_SECONDS = 300
+LONGEST_QUIET_SECONDS = 24 * 60 * 60
 
 
 class Person(BaseModel):
@@ -29,6 +31,12 @@ class Team(BaseModel):
     channel: str
     owner_chat_id: str | None = None
     people: tuple[Person, ...] = ()
+    quiet_seconds: int = Field(default=DEFAULT_QUIET_SECONDS, ge=0, le=LONGEST_QUIET_SECONDS)
+    """How long a person must have written nothing new before their update is read."""
+
+    def knows(self, chat_id: str) -> bool:
+        """Whether this person in chat is on the team list."""
+        return any(p.chat_id == chat_id for p in self.people)
 
     def tracker_id(self, chat_id: str) -> str:
         """The tracker account of a person in chat. Unknown people match nobody."""

@@ -19,6 +19,7 @@ from hygienebot.datahome.db import create_db_engine, create_session_factory
 from hygienebot.datahome.migrate import MigrationResult, upgrade
 from hygienebot.datahome.paths import DataHome
 from hygienebot.datahome.secrets import SecretStore, load_or_create_key
+from hygienebot.services.capture import CaptureService
 from hygienebot.services.connections import ConnectionService
 from hygienebot.services.messages import MessageService
 from hygienebot.services.proposals import ProposalService
@@ -41,6 +42,7 @@ class Runtime:
     connections: ConnectionService
     messages: MessageService
     proposals: ProposalService
+    capture: CaptureService
     team: TeamService
     migration: MigrationResult
     connectors: dict[str, Connector] = field(default_factory=dict)
@@ -82,6 +84,7 @@ def open_runtime(
         connections.ensure_rows()
         messages = MessageService(sessions, clock)
         proposals = ProposalService(sessions, clock)
+        capture = CaptureService(sessions, clock)
         team = TeamService(sessions, clock)
         if connectors is None:
             saved = Saved(settings=connections.settings, secret=secrets.get)
@@ -102,6 +105,7 @@ def open_runtime(
         connections=connections,
         messages=messages,
         proposals=proposals,
+        capture=capture,
         team=team,
         migration=migration,
         connectors=live,

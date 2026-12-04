@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 
 from hygienebot.connectors.base import Health
 from hygienebot.ports import (
@@ -13,6 +14,9 @@ from hygienebot.ports import (
     PortError,
     SentMessage,
 )
+
+# The moment the stand-in's message names count from, as a time.
+FIRST_MESSAGE_AT = datetime.fromtimestamp(1_700_000_000, UTC)
 
 
 class FakeChat:
@@ -40,15 +44,29 @@ class FakeChat:
         self._tick += 1
         return f"1700000000.{self._tick:06d}"
 
-    def post_as(self, member_id: str, channel: str, text: str) -> ChannelMessage:
-        """Put a message in a channel as one of the members, the way a teammate would."""
+    def post_as(
+        self, member_id: str, channel: str, text: str, *, at: datetime | None = None
+    ) -> ChannelMessage:
+        """Put a message in a channel as one of the members, the way a teammate would.
+
+        Without `at`, each message is written a moment after the one before it.
+        """
         if member_id not in self.members:
             raise PortError(f"No member with id '{member_id}' in this workspace.")
+        ts = self._next_ts()
         message = ChannelMessage(
-            channel=channel, author_id=member_id, text=text, ts=self._next_ts()
+            channel=channel,
+            author_id=member_id,
+            text=text,
+            ts=ts,
+            at=at or FIRST_MESSAGE_AT + timedelta(microseconds=self._tick),
         )
         self.channel_messages.append(message)
         return message
+
+    async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
+        found = [m for m in self.channel_messages if m.channel == channel and m.at > since]
+        return sorted(found, key=lambda message: message.at)
 
     async def identity(self) -> ChatIdentity:
         return ChatIdentity(bot_user_id="BOT", bot_name=self.bot_name, workspace=self.workspace)

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from datetime import datetime
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel
 
@@ -49,10 +50,28 @@ class ChatMember:
 
 @dataclass(frozen=True)
 class ChannelMessage:
+    """One message a person wrote in a channel. `ts` names it within that channel."""
+
     channel: str
     author_id: str
     text: str
     ts: str
+    at: datetime
+    """When it was written. Timezone-aware UTC."""
+    changed_at: datetime | None = None
+    """When its author last edited it, if they did and the chat system says when."""
+
+
+@dataclass(frozen=True)
+class ChannelEvent:
+    """Something that happened to a message a person wrote in a channel.
+
+    An edit carries the message as it reads now. For a deletion only the
+    channel and the `ts` of the message carry meaning.
+    """
+
+    kind: Literal["posted", "edited", "deleted"]
+    message: ChannelMessage
 
 
 @dataclass(frozen=True)
@@ -82,6 +101,14 @@ class ChatPort(Protocol):
 
     async def update_message(self, channel: str, ts: str, text: str) -> None:
         """Replace a message the bot sent, buttons included."""
+        ...
+
+    async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
+        """What people wrote in a channel after `since`, oldest first, replies included.
+
+        Each message reads as it does now, so one that was edited comes back
+        with its new words. All of it, or PortError: never a part.
+        """
         ...
 
 
