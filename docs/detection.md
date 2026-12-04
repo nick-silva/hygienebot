@@ -56,7 +56,7 @@ Each proposal carries a fingerprint of its ticket, its kind of gap and the chang
 The ticket's owner gets a direct message with the ticket, their own words, what Jira says, the proposed change, and two buttons.
 
 - **Before asking**, the bot reads the ticket again. If it has already moved, nobody is asked.
-- **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. If the ticket moved while the question waited, the bot changes nothing and says so.
+- **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. The bot then adds a comment to the ticket that says who accepted the change and quotes the words it rests on. If the ticket moved while the question waited, the bot changes nothing and says so.
 - **Reject** changes nothing and closes the question for good.
 - **Only the person who was asked can answer.** A press by anyone else is refused.
 - **The buttons disappear** once there is an answer, and the message shows the outcome.

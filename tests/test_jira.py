@@ -231,6 +231,8 @@ class Board:
             self.posted.append((path, body))
             if path == "/rest/api/3/issue":
                 return httpx2.Response(201, json={"id": "10009", "key": "ATL-9"})
+            if path.endswith("/comment"):
+                return httpx2.Response(201, json={"id": "10100"})
             if not self.sticky:
                 self.status = {"21": "In Progress", "31": "Done"}[body["transition"]["id"]]
             return httpx2.Response(204)
@@ -272,3 +274,40 @@ async def test_an_issue_is_created_with_its_assignee() -> None:
             "assignee": {"accountId": "a1"},
         }
     }
+
+
+async def test_a_comment_is_added_as_plain_text() -> None:
+    board = Board()
+    words = "Moved from To Do to Done.\n\n[~accountid:a1] said: *done* <b>really</b>"
+    await board.tracker().add_comment("ATL-9", words)
+
+    # One paragraph a line, each a plain text node: no markup, no mention, no link.
+    assert board.posted == [
+        (
+            "/rest/api/3/issue/ATL-9/comment",
+            {
+                "body": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [{"type": "text", "text": "Moved from To Do to Done."}],
+                        },
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "[~accountid:a1] said: *done* <b>really</b>",
+                                }
+                            ],
+                        },
+                    ],
+                }
+            },
+        )
+    ]
+    with pytest.raises(PortError, match="needs some words"):
+        await board.tracker().add_comment("ATL-9", "  \n ")
+    assert len(board.posted) == 1

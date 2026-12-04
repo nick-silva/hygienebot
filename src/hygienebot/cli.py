@@ -486,7 +486,12 @@ def live_parts(runtime: Runtime, *, quiet: int | None = None) -> Live | None:
         )
         return None
     model = runtime.connectors.get("llm")
-    flow = ProposalFlow(runtime.proposals, cast(ChatPort, chat), cast(TrackerPort, tracker))
+    flow = ProposalFlow(
+        runtime.proposals,
+        cast(ChatPort, chat),
+        cast(TrackerPort, tracker),
+        name_of=team.name_of,
+    )
     reader = StandupReader(
         team,
         runtime.capture,

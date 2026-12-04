@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from hygienebot.ports import ChatAction, ChatPort, PortError, TrackerPort
 from hygienebot.services.proposals import (
     ProposalError,
@@ -28,11 +30,29 @@ def question(stored: StoredProposal, summary: str) -> str:
     )
 
 
+def comment(stored: StoredProposal, accepted_by: str | None) -> str:
+    """What the bot writes on a ticket it moved: the change, who said yes, and their words."""
+    p = stored.proposal
+    who = accepted_by or "The person who was asked"
+    return (
+        f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack, "
+        f"after writing in standup: \u201c{p.evidence}\u201d"
+    )
+
+
 class ProposalFlow:
-    def __init__(self, proposals: ProposalService, chat: ChatPort, tracker: TrackerPort) -> None:
+    def __init__(
+        self,
+        proposals: ProposalService,
+        chat: ChatPort,
+        tracker: TrackerPort,
+        *,
+        name_of: Callable[[str], str | None] = lambda _chat_id: None,
+    ) -> None:
         self._proposals = proposals
         self._chat = chat
         self._tracker = tracker
+        self._name_of = name_of
 
     async def send(self, stored: StoredProposal) -> StoredProposal:
         """Ask the owner, unless the tracker has caught up by itself in the meantime."""
@@ -68,11 +88,11 @@ class ProposalFlow:
             outcome = f"Left as it is. I won't ask about moving {p.issue} to {p.to_value} again."
         else:
             self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
-            outcome = await self._apply(stored)
+            outcome = await self._apply(stored, by)
         await self._replace(stored, outcome)
         return outcome
 
-    async def _apply(self, stored: StoredProposal) -> str:
+    async def _apply(self, stored: StoredProposal, by: str) -> str:
         p = stored.proposal
         try:
             # Read the ticket again: it may have moved while the question sat unanswered.
@@ -86,8 +106,20 @@ class ProposalFlow:
         except PortError as error:
             self._proposals.move(stored.id, ProposalState.FAILED, actor="bot", note=str(error))
             return f"I could not move {p.issue}. {error}"
+        done = f"Done. {p.issue} is now {p.to_value} in Jira."
+        try:
+            await self._tracker.add_comment(p.issue, comment(stored, self._name_of(by)))
+        except PortError as error:
+            # The ticket did move, which is what was asked for. Only the note is missing.
+            self._proposals.move(
+                stored.id,
+                ProposalState.APPLIED,
+                actor="bot",
+                note=f"The comment was not added. {error}",
+            )
+            return f"{done} I could not add my comment to the ticket."
         self._proposals.move(stored.id, ProposalState.APPLIED, actor="bot")
-        return f"Done. {p.issue} is now {p.to_value} in Jira."
+        return done
 
     async def _replace(self, stored: StoredProposal, outcome: str) -> None:
         channel, _, ts = (stored.message_ts or "").partition("/")

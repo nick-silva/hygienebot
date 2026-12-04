@@ -1,4 +1,4 @@
-"""Jira Cloud, through a small read-only client for its REST API.
+"""Jira Cloud, through a small client for its REST API.
 
 It signs in with an email and an API token. A token on an ordinary account
 calls the site's own address. A scoped token, which a service account always
@@ -200,6 +200,25 @@ class JiraTracker:
         after = await self.get_issue(key)
         if after.status != to_status:
             raise PortError(f"Jira accepted the move, but {key} is still {after.status}.")
+
+    async def add_comment(self, key: str, text: str) -> None:
+        """Add a comment, one paragraph for each line.
+
+        The text goes in as plain text nodes, so nothing in it is read as
+        formatting or as a mention.
+        """
+        paragraphs = [
+            {"type": "paragraph", "content": [{"type": "text", "text": line}]}
+            for line in text.splitlines()
+            if line.strip()
+        ]
+        if not paragraphs:
+            raise PortError("A comment needs some words.")
+        await self._call(
+            "POST",
+            f"/rest/api/3/issue/{key}/comment",
+            json={"body": {"type": "doc", "version": 1, "content": paragraphs}},
+        )
 
     async def create_issue(
         self, project: str, issue_type: str, summary: str, *, assignee_id: str | None = None

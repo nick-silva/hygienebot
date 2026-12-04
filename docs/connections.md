@@ -207,10 +207,14 @@ Use a dedicated account for the bot, so its changes are easy to tell apart, and 
 
 From the environment, the settings are `HYGIENEBOT_JIRA_SITE_URL`, `HYGIENEBOT_JIRA_EMAIL` and `HYGIENEBOT_JIRA_AUTH`, and the token is `HYGIENEBOT_JIRA_API_TOKEN`.
 
-The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, and create an issue. An accepted proposal uses the first, and setting up a test team uses the second.
+The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, add a comment, and create an issue. An accepted proposal uses the first two, and setting up a test team uses the third.
+
+The bot account needs permission to move issues and to comment in the team's project. If it may not comment, an accepted change still moves the ticket, and the bot says that its comment is missing.
 
 A scoped token, which a service account always has, must call Atlassian's gateway instead of the site. Choose `service_account` as the sign-in method and the client finds the right address itself.
 
 ## What is sent to the model
 
-The check sends one fixed sentence that asks for the sum of two and two. Nothing about your team is sent, because nothing about your team exists in the bot yet. With a local model, nothing leaves the machine at all. With a hosted provider, that one sentence goes to the provider.
+The check sends one fixed sentence that asks for the sum of two and two, and nothing about your team.
+
+Reading a standup update sends the model that person's words and, for each ticket the update is compared with, its key, title and status and the statuses it may move to. With a local model, none of that leaves the machine. With a hosted provider, it goes to the provider.

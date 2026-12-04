@@ -6,7 +6,7 @@ import pytest
 
 from hygienebot.detection import Proposal
 from hygienebot.fakes import FakeChat, FakeTracker
-from hygienebot.ports import ChatMember, TrackerIssue, TrackerProject
+from hygienebot.ports import ChatMember, PortError, TrackerIssue, TrackerProject
 from hygienebot.runtime import Runtime
 from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
 from hygienebot.services.proposals import ProposalError, ProposalState, StoredProposal
@@ -30,7 +30,9 @@ class World:
             workflow={"In Progress": ["In Review", "Done"], "In Review": ["Done"], "Done": []},
         )
         self.proposals = runtime.proposals
-        self.flow = ProposalFlow(runtime.proposals, self.chat, self.tracker)
+        self.flow = ProposalFlow(
+            runtime.proposals, self.chat, self.tracker, name_of={"priya": "Priya Nair"}.get
+        )
 
     async def asked(self) -> StoredProposal:
         stored = self.proposals.record(DONE)
@@ -65,6 +67,13 @@ async def test_accept_moves_the_ticket_and_says_so(demo_runtime: Runtime) -> Non
     assert outcome == "Done. ATL-12 is now Done in Jira."
     assert world.tracker.issues["ATL-12"].status == "Done"
     assert world.proposals.get(sent.id).state is ProposalState.APPLIED
+    # The ticket says who agreed to the move, and on what words.
+    assert world.tracker.comments == {
+        "ATL-12": [
+            "Moved from In Progress to Done. Priya Nair accepted this change in Slack, "
+            "after writing in standup: \u201cATL-12 is <done>\u201d"
+        ]
+    }
     channel, ts, text = world.chat.edits[0]
     assert (channel, ts) == ("dm-priya", world.chat.outbox[0].ts)
     assert "Done. ATL-12 is now Done in Jira." in text
@@ -75,6 +84,42 @@ async def test_accept_moves_the_ticket_and_says_so(demo_runtime: Runtime) -> Non
     assert len(world.chat.edits) == 1
 
 
+async def test_a_move_without_its_comment_still_counts_as_done(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+
+    async def refuse(_key: str, _text: str) -> None:
+        raise PortError("The bot account is not allowed to do that in Jira.")
+
+    monkeypatch.setattr(world.tracker, "add_comment", refuse)
+    outcome = await world.flow.decide(sent.id, "priya", accept=True)
+
+    assert outcome == (
+        "Done. ATL-12 is now Done in Jira. I could not add my comment to the ticket."
+    )
+    assert world.tracker.issues["ATL-12"].status == "Done"
+    after = world.proposals.get(sent.id)
+    assert after.state is ProposalState.APPLIED
+    assert after.note == (
+        "The comment was not added. The bot account is not allowed to do that in Jira."
+    )
+
+
+async def test_someone_without_a_name_on_the_team_list_is_not_named(
+    demo_runtime: Runtime,
+) -> None:
+    world = World(demo_runtime)
+    world.flow = ProposalFlow(world.proposals, world.chat, world.tracker)
+    sent = await world.asked()
+    await world.flow.decide(sent.id, "priya", accept=True)
+    (written,) = world.tracker.comments["ATL-12"]
+    assert written.startswith(
+        "Moved from In Progress to Done. The person who was asked accepted this change"
+    )
+
+
 async def test_reject_changes_nothing_and_is_never_asked_again(demo_runtime: Runtime) -> None:
     world = World(demo_runtime)
     sent = await world.asked()
@@ -83,6 +128,7 @@ async def test_reject_changes_nothing_and_is_never_asked_again(demo_runtime: Run
 
     assert "won't ask" in outcome
     assert world.tracker.issues["ATL-12"].status == "In Progress"
+    assert world.tracker.comments == {}
     assert world.proposals.get(sent.id).state is ProposalState.REJECTED
     assert world.proposals.record(DONE) is None
 
@@ -142,6 +188,8 @@ def test_the_team_record_links_chat_and_tracker(demo_runtime: Runtime) -> None:
     demo_runtime.team.save(team, actor="test")
     assert demo_runtime.team.get() == team
     assert team.tracker_id("priya") == "acct-1"
+    assert team.name_of("priya") == "Priya"
+    assert team.name_of("stranger") is None
     assert team.chat_id("acct-1") == "priya"
     assert team.chat_id("acct-9") is None
     assert team.tracker_id("stranger") != "acct-1"

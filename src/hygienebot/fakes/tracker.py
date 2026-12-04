@@ -27,6 +27,7 @@ class FakeTracker:
         }
         self.bot_name = bot_name
         self.token_expired = token_expired
+        self.comments: dict[str, list[str]] = {}
 
     def _require_login(self) -> None:
         if self.token_expired:
@@ -79,6 +80,10 @@ class FakeTracker:
             status=to_status,
             assignee_id=issue.assignee_id,
         )
+
+    async def add_comment(self, key: str, text: str) -> None:
+        await self.get_issue(key)
+        self.comments.setdefault(key, []).append(text)
 
     async def check(self) -> Health:
         try:

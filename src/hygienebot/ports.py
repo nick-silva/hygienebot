@@ -159,6 +159,10 @@ class TrackerPort(Protocol):
         """Move an issue to an allowed status, or raise PortError."""
         ...
 
+    async def add_comment(self, key: str, text: str) -> None:
+        """Add a comment to an issue. The text is shown as written, never as formatting."""
+        ...
+
 
 # --- model ------------------------------------------------------------------
 

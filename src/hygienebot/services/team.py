@@ -38,6 +38,10 @@ class Team(BaseModel):
         """Whether this person in chat is on the team list."""
         return any(p.chat_id == chat_id for p in self.people)
 
+    def name_of(self, chat_id: str) -> str | None:
+        """What this person is called, if they are on the team list."""
+        return next((p.name for p in self.people if p.chat_id == chat_id), None)
+
     def tracker_id(self, chat_id: str) -> str:
         """The tracker account of a person in chat. Unknown people match nobody."""
         return next((p.tracker_id for p in self.people if p.chat_id == chat_id), f"?{chat_id}")
