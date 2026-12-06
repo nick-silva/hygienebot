@@ -32,6 +32,7 @@ from hygienebot.connectors.slack import (
     SocketNotGreeted,
     channel_event,
     granted_scopes,
+    message_blocks,
     open_socket_once,
     plain,
     time_ts,
@@ -45,7 +46,14 @@ from hygienebot.connectors.slack_manifest import (
     manifest_yaml,
 )
 from hygienebot.datahome.models import EventRow
-from hygienebot.ports import ChannelEvent, ChannelMessage, ChatIdentity, PortError
+from hygienebot.ports import (
+    ChannelEvent,
+    ChannelMessage,
+    ChatAction,
+    ChatIdentity,
+    MessagePart,
+    PortError,
+)
 from hygienebot.redaction import redact
 from hygienebot.runtime import open_runtime
 from tests.slackstub import (
@@ -147,6 +155,71 @@ async def test_a_direct_message_opens_the_conversation_then_posts(
                 "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": "Hello there."}}],
             },
         ),
+    ]
+
+
+def test_a_message_in_parts_shows_each_part_with_its_own_buttons() -> None:
+    accept = ChatAction("proposal.accept", "Accept", "7", primary=True)
+    reject = ChatAction("proposal.reject", "Reject", "7")
+    blocks = message_blocks(
+        "Everything in plain words.",
+        [
+            MessagePart("2 suggestions from standup."),
+            MessagePart("*ATL-12* Retry imports", (accept, reject)),
+            MessagePart("*ATL-14*: In Progress → Done\nDone."),
+        ],
+    )
+
+    assert [block["type"] for block in blocks] == [
+        "section",
+        "divider",
+        "section",
+        "actions",
+        "divider",
+        "section",
+    ]
+    assert blocks[2]["text"] == {"type": "mrkdwn", "text": "*ATL-12* Retry imports"}
+    assert blocks[3]["elements"] == [
+        {
+            "type": "button",
+            "action_id": "proposal.accept",
+            "value": "7",
+            "text": {"type": "plain_text", "text": "Accept"},
+            "style": "primary",
+        },
+        {
+            "type": "button",
+            "action_id": "proposal.reject",
+            "value": "7",
+            "text": {"type": "plain_text", "text": "Reject"},
+        },
+    ]
+    # Without parts, the words alone.
+    assert message_blocks("Hello.") == [
+        {"type": "section", "text": {"type": "mrkdwn", "text": "Hello."}}
+    ]
+
+
+async def test_a_message_is_replaced_whole_by_its_new_parts(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    await chat.update_message(
+        "D00000000", "1700000000.000100", "Done.", parts=[MessagePart("*ATL-12*: Done.")]
+    )
+    assert fake.calls == [
+        (
+            "chat.update",
+            BOT_TOKEN,
+            {
+                "channel": "D00000000",
+                "ts": "1700000000.000100",
+                "text": "Done.",
+                "blocks": [
+                    {"type": "section", "text": {"type": "mrkdwn", "text": "*ATL-12*: Done."}}
+                ],
+            },
+        )
     ]
 
 

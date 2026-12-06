@@ -65,6 +65,9 @@ class StoredProposal:
     state: ProposalState
     note: str | None
     message_ts: str | None
+    """The message that asks about it, as "channel/ts". Other proposals may share it."""
+    summary: str | None = None
+    """The ticket's title, as that message showed it."""
 
 
 def fingerprint(proposal: Proposal) -> str:
@@ -85,10 +88,12 @@ def _stored(row: ProposalRow) -> StoredProposal:
             to_value=row.to_value,
             evidence=row.evidence,
             confidence=row.confidence,
+            speaker=row.speaker or "",
         ),
         state=ProposalState(row.state),
         note=row.note,
         message_ts=row.message_ts,
+        summary=row.summary,
     )
 
 
@@ -120,6 +125,7 @@ class ProposalService:
                 from_value=proposal.from_value,
                 to_value=proposal.to_value,
                 evidence=proposal.evidence,
+                speaker=proposal.speaker or None,
                 confidence=proposal.confidence,
                 state=ProposalState.PENDING.value,
                 created_at=now,
@@ -158,6 +164,12 @@ class ProposalService:
         with self._sessions() as session:
             return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
+    def on_message(self, message_ts: str) -> list[StoredProposal]:
+        """The proposals one message asks about, in the order they were found."""
+        query = select(ProposalRow).where(ProposalRow.message_ts == message_ts)
+        with self._sessions() as session:
+            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+
     def unanswered(self, *, working_days: int) -> list[StoredProposal]:
         """Questions sent at least this many working days ago and still not answered."""
         now = self._clock.now()
@@ -183,11 +195,14 @@ class ProposalService:
         actor: str,
         note: str | None = None,
         message_ts: str | None = None,
+        summary: str | None = None,
     ) -> StoredProposal:
         """Move a proposal to its next state and record who did it.
 
-        Two moves of the same proposal at the same moment, such as an answer
-        and its question expiring, cannot both happen: the second is refused.
+        `message_ts` and `summary` record the message that asks about it, when
+        it is sent. Two moves of the same proposal at the same moment, such as
+        an answer and its question expiring, cannot both happen: the second is
+        refused.
         """
         now = self._clock.now()
         with transaction(self._sessions) as session:
@@ -204,6 +219,8 @@ class ProposalService:
                 values["note"] = note
             if message_ts is not None:
                 values["message_ts"] = message_ts
+            if summary is not None:
+                values["summary"] = summary
             # Write only if it is still in the state just read. Another thread
             # may have moved it since, and that move stands.
             done = session.execute(

@@ -2,7 +2,7 @@
 
 Detection is how the bot finds a gap between what someone said and what the tracker shows. One kind of gap is built so far: status drift. This page follows an update from the standup channel to a moved ticket.
 
-Detection and the direct message have been run against a real model, a real Jira site and a real Slack workspace. A button pressed in Slack, a message read live from the channel and the catch-up from its history have so far been run only against stand-ins.
+Detection and the direct message have been run against a real model, a real Jira site and a real Slack workspace. A button pressed in Slack, a message that asks about several tickets at once, a message read live from the channel and the catch-up from its history have so far been run only against stand-ins.
 
 ## Reading the standup channel
 
@@ -21,7 +21,6 @@ The quiet period is saved with the rest of the team: add `--quiet-seconds 600` t
 
 What this does not do yet:
 
-- Each question is still its own message. A person who gets three is not yet sent one digest.
 - A message deleted while the bot was off, before the bot had read it, is still read.
 - After time off, replies are found only in threads that began in the three days before the point the bot resumes from.
 - The three days and the 90 days cannot be changed.
@@ -54,14 +53,18 @@ Each proposal carries a fingerprint of its ticket, its kind of gap and the chang
 
 ## Asking, and acting on the answer
 
-The ticket's owner gets a direct message with the ticket, their own words, what Jira says, the proposed change, and two buttons.
+Everything one update raises for a person reaches them in one direct message. Each ticket in it shows its title, the words it rests on, what Jira says and the proposed change, with its own Accept and Reject buttons. When there is more than one ticket, a line at the top says how many.
 
-- **Before asking**, the bot reads the ticket again. If it has already moved, nobody is asked.
+- **The words come with their author.** The person asked is usually the one who wrote them, and reads "You said". A ticket nobody is assigned goes to the project owner, whose message names the teammate who wrote the words, and so does the comment in Jira. Words longer than 300 characters are cut short in the message, and marked as cut. The comment in Jira keeps them all.
+- **Before asking**, the bot reads each ticket again. One that has already moved is left out, and when none is left nobody is asked. A ticket that cannot be read just then is left out too, and asked about once it can be.
 - **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. The bot then adds a comment to the ticket that says who accepted the change and quotes the words it rests on. If the ticket moved while the question waited, the bot changes nothing and says so.
 - **Reject** changes nothing and closes the question for good.
-- **An unanswered question closes** five working days after it was sent. Its buttons disappear, nothing changes in Jira, and the bot does not ask about that change again. There are no reminders. Working days are Monday to Friday, counted in UTC: holidays and each person's own time zone are not taken into account, and the five days cannot be changed.
+- **An answer changes only its own ticket.** Its buttons give way to the outcome, and the other tickets in the message keep theirs. Two answers given at once still leave the message showing both.
+- **An unanswered question closes** five working days after it was sent, so the questions in one message close together. Their buttons disappear, nothing changes in Jira, and the bot does not ask about those changes again. There are no reminders. Working days are Monday to Friday, counted in UTC: holidays and each person's own time zone are not taken into account, and the five days cannot be changed.
 - **Only the person who was asked can answer.** A press by anyone else is refused.
-- **The buttons disappear** once there is an answer, and the message shows the outcome.
+- **Ten tickets fit in one message.** More go in another, which keeps each message within what Slack will show.
+
+There is no button to accept everything in a message at once yet. Each update the bot reads brings its own message, so a person who posts twice in a day can be asked twice that day.
 
 Three commands run this by hand today, against real connections:
 

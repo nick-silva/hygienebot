@@ -11,6 +11,7 @@ from hygienebot.ports import (
     ChatAction,
     ChatIdentity,
     ChatMember,
+    MessagePart,
     PortError,
     SentMessage,
 )
@@ -36,6 +37,9 @@ class FakeChat:
         self.missing_scopes = tuple(missing_scopes)
         self.channel_messages: list[ChannelMessage] = []
         self.outbox: list[SentMessage] = []
+        # Each message the bot sent, by its `ts`, as it reads now: its parts, and
+        # every button still under it, in order.
+        self.parts: dict[str, tuple[MessagePart, ...]] = {}
         self.buttons: dict[str, tuple[ChatAction, ...]] = {}
         self.edits: list[tuple[str, str, str]] = []
         self._tick = 0
@@ -72,7 +76,7 @@ class FakeChat:
         return ChatIdentity(bot_user_id="BOT", bot_name=self.bot_name, workspace=self.workspace)
 
     async def send_direct_message(
-        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+        self, user_id: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> SentMessage:
         if user_id not in self.members:
             raise PortError(f"No member with id '{user_id}' in this workspace.")
@@ -80,12 +84,22 @@ class FakeChat:
             to_user_id=user_id, text=text, ts=self._next_ts(), channel=f"dm-{user_id}"
         )
         self.outbox.append(sent)
-        self.buttons[sent.ts] = tuple(actions)
+        self._show(sent.ts, text, parts)
         return sent
 
-    async def update_message(self, channel: str, ts: str, text: str) -> None:
+    async def update_message(
+        self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> None:
         self.edits.append((channel, ts, text))
-        self.buttons.pop(ts, None)
+        self._show(ts, text, parts)
+
+    def _show(self, ts: str, text: str, parts: Sequence[MessagePart]) -> None:
+        self.parts[ts] = tuple(parts) or (MessagePart(text),)
+        buttons = tuple(action for part in self.parts[ts] for action in part.actions)
+        if buttons:
+            self.buttons[ts] = buttons
+        else:
+            self.buttons.pop(ts, None)
 
     async def check(self) -> Health:
         if self.missing_scopes:

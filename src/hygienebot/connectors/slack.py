@@ -31,6 +31,7 @@ from hygienebot.ports import (
     ChannelMessage,
     ChatAction,
     ChatIdentity,
+    MessagePart,
     PortError,
     SentMessage,
 )
@@ -123,22 +124,33 @@ def _field(response: SlackResponse, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def message_blocks(text: str, actions: Sequence[ChatAction]) -> list[dict[str, Any]]:
-    """A message as Slack's blocks: the text, then one button for each action."""
-    blocks: list[dict[str, Any]] = [{"type": "section", "text": {"type": "mrkdwn", "text": text}}]
-    if actions:
-        buttons = []
-        for action in actions:
-            button: dict[str, Any] = {
-                "type": "button",
-                "action_id": action.id,
-                "value": action.value,
-                "text": {"type": "plain_text", "text": action.label},
-            }
-            if action.primary:
-                button["style"] = "primary"
-            buttons.append(button)
-        blocks.append({"type": "actions", "elements": buttons})
+def _buttons(actions: Sequence[ChatAction]) -> dict[str, Any]:
+    buttons = []
+    for action in actions:
+        button: dict[str, Any] = {
+            "type": "button",
+            "action_id": action.id,
+            "value": action.value,
+            "text": {"type": "plain_text", "text": action.label},
+        }
+        if action.primary:
+            button["style"] = "primary"
+        buttons.append(button)
+    return {"type": "actions", "elements": buttons}
+
+
+def message_blocks(text: str, parts: Sequence[MessagePart] = ()) -> list[dict[str, Any]]:
+    """A message as Slack's blocks: each part's text and its buttons, with a line between parts.
+
+    Without parts, the text alone.
+    """
+    blocks: list[dict[str, Any]] = []
+    for part in parts or (MessagePart(text),):
+        if blocks:
+            blocks.append({"type": "divider"})
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": part.text}})
+        if part.actions:
+            blocks.append(_buttons(part.actions))
     return blocks
 
 
@@ -318,7 +330,7 @@ class SlackChat:
         )
 
     async def send_direct_message(
-        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+        self, user_id: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> SentMessage:
         errors = BOT_TOKEN_ERRORS | MESSAGE_ERRORS
         opened = await self._ask(lambda: self._client.conversations_open(users=user_id), errors)
@@ -326,7 +338,7 @@ class SlackChat:
         channel_id = channel.get("id") if isinstance(channel, dict) else None
         if not isinstance(channel_id, str):
             raise PortError("Slack opened the conversation but did not say where it is.")
-        blocks = message_blocks(text, actions)
+        blocks = message_blocks(text, parts)
         posted = await self._ask(
             lambda: self._client.chat_postMessage(channel=channel_id, text=text, blocks=blocks),
             errors,
@@ -335,8 +347,10 @@ class SlackChat:
             to_user_id=user_id, text=text, ts=_field(posted, "ts"), channel=channel_id
         )
 
-    async def update_message(self, channel: str, ts: str, text: str) -> None:
-        blocks = message_blocks(text, ())
+    async def update_message(
+        self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> None:
+        blocks = message_blocks(text, parts)
         await self._ask(
             lambda: self._client.chat_update(channel=channel, ts=ts, text=text, blocks=blocks),
             BOT_TOKEN_ERRORS | MESSAGE_ERRORS,

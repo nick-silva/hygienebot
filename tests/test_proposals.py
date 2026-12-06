@@ -53,6 +53,31 @@ def test_the_same_proposal_is_never_raised_twice_even_after_a_no(demo_runtime: R
     assert proposals.record(review) is not None
 
 
+def test_one_message_can_ask_about_several_proposals(demo_runtime: Runtime) -> None:
+    proposals = demo_runtime.proposals
+    first = proposals.record(DONE)
+    second = proposals.record(replace(DONE, issue="ATL-13", speaker="sam"))
+    elsewhere = proposals.record(replace(DONE, issue="ATL-14"))
+    assert first is not None
+    assert second is not None
+    assert elsewhere is not None
+    for stored, where, summary in (
+        (first, "D1/1.0", "Retry imports"),
+        (second, "D1/1.0", "Fix the dates"),
+        (elsewhere, "D1/2.0", "Another"),
+    ):
+        proposals.move(
+            stored.id, ProposalState.SENT, actor="bot", message_ts=where, summary=summary
+        )
+
+    together = proposals.on_message("D1/1.0")
+    assert [stored.id for stored in together] == [first.id, second.id]
+    assert [stored.summary for stored in together] == ["Retry imports", "Fix the dates"]
+    # Whose words they are: not known for the first, and Sam's for the second.
+    assert [stored.proposal.speaker for stored in together] == ["", "sam"]
+    assert proposals.on_message("D1/9.0") == []
+
+
 def test_a_proposal_moves_only_along_its_path(demo_runtime: Runtime) -> None:
     proposals = demo_runtime.proposals
     stored = proposals.record(DONE)

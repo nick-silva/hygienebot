@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Sequence
+from dataclasses import replace
+
 import pytest
 
 from hygienebot.detection import Proposal
 from hygienebot.fakes import FakeChat, FakeTracker
-from hygienebot.ports import ChatMember, PortError, TrackerIssue, TrackerProject
+from hygienebot.ports import ChatMember, MessagePart, PortError, TrackerIssue, TrackerProject
 from hygienebot.runtime import Runtime
-from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
+from hygienebot.services import flow as flow_module
+from hygienebot.services.flow import ACCEPT, LONGEST_QUOTE, REJECT, ProposalFlow
 from hygienebot.services.proposals import ProposalError, ProposalState, StoredProposal
 from hygienebot.services.team import Person, Team
 
@@ -17,6 +22,16 @@ pytestmark = pytest.mark.anyio
 DONE = Proposal(
     "ATL-12", "status_drift", "priya", "status", "In Progress", "Done", "ATL-12 is <done>", "high"
 )
+REVIEW = Proposal(
+    "ATL-14", "status_drift", "priya", "status", "In Progress", "In Review",
+    "ATL-14 is in review", "high", speaker="priya",
+)  # fmt: skip
+# A ticket nobody is assigned goes to the project owner, whoever spoke about it.
+UNOWNED = Proposal(
+    "ATL-30", "status_drift", "priya", "status", "In Progress", "Done", "ATL-30 is done", "high",
+    speaker="sam",
+)  # fmt: skip
+OPEN = "Move it to"
 
 
 class World:
@@ -25,19 +40,37 @@ class World:
         self.tracker = FakeTracker(
             projects=[TrackerProject("ATL", "Atlas")],
             issues=[
-                TrackerIssue("ATL-12", "Story", "Retry & resume imports", "In Progress", "priya")
+                TrackerIssue("ATL-12", "Story", "Retry & resume imports", "In Progress", "priya"),
+                TrackerIssue("ATL-14", "Bug", "Fix the dates", "In Progress", "priya"),
+                TrackerIssue("ATL-30", "Task", "Tidy the docs", "In Progress", None),
             ],
             workflow={"In Progress": ["In Review", "Done"], "In Review": ["Done"], "Done": []},
         )
         self.proposals = runtime.proposals
         self.flow = ProposalFlow(
-            runtime.proposals, self.chat, self.tracker, name_of={"priya": "Priya Nair"}.get
+            runtime.proposals,
+            self.chat,
+            self.tracker,
+            name_of={"priya": "Priya Nair", "sam": "Sam Lee"}.get,
         )
 
-    async def asked(self) -> StoredProposal:
-        stored = self.proposals.record(DONE)
+    def record(self, proposal: Proposal) -> StoredProposal:
+        stored = self.proposals.record(proposal)
         assert stored is not None
-        return await self.flow.send(stored)
+        return stored
+
+    async def asked(self, proposal: Proposal = DONE) -> StoredProposal:
+        (after,) = await self.asked_together(proposal)
+        return after
+
+    async def asked_together(self, *proposals: Proposal) -> list[StoredProposal]:
+        after, problem = await self.flow.send([self.record(proposal) for proposal in proposals])
+        assert problem is None
+        return after
+
+    def shown(self, ts: str) -> Sequence[MessagePart]:
+        """A message as it reads now, part by part."""
+        return self.chat.parts[ts]
 
 
 async def test_the_owner_is_asked_with_the_quote_and_two_buttons(demo_runtime: Runtime) -> None:
@@ -76,12 +109,14 @@ async def test_accept_moves_the_ticket_and_says_so(demo_runtime: Runtime) -> Non
     }
     channel, ts, text = world.chat.edits[0]
     assert (channel, ts) == ("dm-priya", world.chat.outbox[0].ts)
-    assert "Done. ATL-12 is now Done in Jira." in text
+    assert text == "*ATL-12*: In Progress → Done\nDone. ATL-12 is now Done in Jira."
     assert world.chat.buttons == {}  # The buttons are gone once it is answered.
 
-    # A second press changes nothing.
+    # A second press, from a message drawn before the first landed, changes
+    # nothing in Jira. The message is shown as it is now.
     assert "already answered" in await world.flow.decide(sent.id, "priya", accept=True)
-    assert len(world.chat.edits) == 1
+    assert len(world.tracker.comments["ATL-12"]) == 1
+    assert [edit[2] for edit in world.chat.edits] == [text, text]
 
 
 async def test_a_move_without_its_comment_still_counts_as_done(
@@ -138,8 +173,10 @@ async def test_an_unanswered_question_closes_and_loses_its_buttons(demo_runtime:
     sent = await world.asked()
     message = world.chat.outbox[0]
 
-    assert await world.flow.expire(sent) is True
+    closed, problem = await world.flow.expire([sent])
 
+    assert [stored.id for stored in closed] == [sent.id]
+    assert problem is None
     assert world.proposals.get(sent.id).state is ProposalState.EXPIRED
     assert world.tracker.issues["ATL-12"].status == "In Progress"
     assert world.tracker.comments == {}
@@ -174,7 +211,7 @@ async def test_a_question_answered_first_does_not_expire(demo_runtime: Runtime) 
     sent = await world.asked()
     await world.flow.decide(sent.id, "priya", accept=False)
 
-    assert await world.flow.expire(sent) is False
+    assert await world.flow.expire([sent]) == ([], None)
 
     assert world.proposals.get(sent.id).state is ProposalState.REJECTED
     assert len(world.chat.edits) == 1
@@ -194,8 +231,9 @@ async def test_a_ticket_that_moved_by_itself_is_not_asked_about(demo_runtime: Ru
     await world.tracker.move_issue("ATL-12", "Done")
     stored = world.proposals.record(DONE)
     assert stored is not None
-    after = await world.flow.send(stored)
+    (after,), problem = await world.flow.send([stored])
     assert after.state is ProposalState.RESOLVED
+    assert problem is None
     assert world.chat.outbox == []
 
 
@@ -222,6 +260,211 @@ async def test_a_move_the_tracker_refuses_is_reported_as_failed(demo_runtime: Ru
 
     assert outcome.startswith("I could not move ATL-12.")
     assert world.proposals.get(sent.id).state is ProposalState.FAILED
+
+
+# --- one message for several proposals --------------------------------------------
+
+
+async def test_one_message_asks_about_everything_for_one_person(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    first, second = await world.asked_together(DONE, REVIEW)
+
+    (message,) = world.chat.outbox
+    assert message.to_user_id == "priya"
+    header, twelve, fourteen = world.shown(message.ts)
+    assert header == MessagePart("2 suggestions from standup.")
+    assert twelve.text.startswith("*ATL-12* Retry &amp; resume imports\nYou said: ")
+    assert fourteen.text == (
+        "*ATL-14* Fix the dates\n"
+        "You said: “ATL-14 is in review”\n"
+        "Jira says *In Progress*. Move it to *In Review*?"
+    )
+    # Each question has its own pair of buttons, which name it.
+    assert [(b.id, b.value) for b in twelve.actions] == [
+        (ACCEPT, str(first.id)),
+        (REJECT, str(first.id)),
+    ]
+    assert [(b.id, b.value) for b in fourteen.actions] == [
+        (ACCEPT, str(second.id)),
+        (REJECT, str(second.id)),
+    ]
+    # A notification shows the same words.
+    assert message.text == "\n\n".join(part.text for part in (header, twelve, fourteen))
+    assert first.message_ts == second.message_ts == f"{message.channel}/{message.ts}"
+    assert (first.summary, second.summary) == ("Retry & resume imports", "Fix the dates")
+
+
+async def test_an_answer_changes_only_its_own_part_of_the_message(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    first, second = await world.asked_together(DONE, REVIEW)
+    message = world.chat.outbox[0]
+
+    assert await world.flow.decide(second.id, "priya", accept=False) == (
+        "Left as it is. I won't ask about moving ATL-14 to In Review again."
+    )
+    header, twelve, fourteen = world.shown(message.ts)
+    assert header.text == "2 suggestions from standup."
+    assert OPEN in twelve.text  # Still a question, with its buttons.
+    assert len(twelve.actions) == 2
+    assert fourteen == MessagePart(
+        "*ATL-14*: In Progress → In Review\n"
+        "Left as it is. I won't ask about moving ATL-14 to In Review again."
+    )
+
+    await world.flow.decide(first.id, "priya", accept=True)
+    assert [part.text for part in world.shown(message.ts)[1:]] == [
+        "*ATL-12*: In Progress → Done\nDone. ATL-12 is now Done in Jira.",
+        fourteen.text,
+    ]
+    assert message.ts not in world.chat.buttons
+    assert len(world.chat.edits) == 2
+    assert world.tracker.issues["ATL-14"].status == "In Progress"
+
+
+async def test_questions_that_close_together_update_their_message_once(
+    demo_runtime: Runtime,
+) -> None:
+    world = World(demo_runtime)
+    first, second = await world.asked_together(DONE, REVIEW)
+
+    closed, problem = await world.flow.expire([first, second])
+
+    assert [stored.id for stored in closed] == [first.id, second.id]
+    assert problem is None
+    ((_channel, _ts, text),) = world.chat.edits
+    assert text.count("No answer within 5 working days") == 2
+    assert world.chat.buttons == {}
+
+
+async def test_the_person_asked_reads_who_wrote_the_words(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked(UNOWNED)
+    assert "Sam Lee said: “ATL-30 is done”" in world.chat.outbox[0].text
+
+    await world.flow.decide(sent.id, "priya", accept=True)
+    # The ticket names both: who agreed to the change, and whose words it rests on.
+    assert world.tracker.comments["ATL-30"] == [
+        "Moved from In Progress to Done. Priya Nair accepted this change in Slack. "
+        "Sam Lee wrote in standup: “ATL-30 is done”"
+    ]
+
+    # Someone who is not on the team list any more is not named.
+    await world.asked(replace(REVIEW, speaker="guest"))
+    assert "A teammate said: “ATL-14 is in review”" in world.chat.outbox[1].text
+
+
+async def test_a_long_quote_is_cut_short(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    words = "ATL-12 is done, " + "and then a few more words " * 20
+    sent = await world.asked(replace(DONE, evidence=words))
+
+    said = world.chat.outbox[0].text.splitlines()[1]
+    assert said.startswith("You said: “ATL-12 is done, and then a few more words")
+    assert said.endswith("…”")
+    assert len(said) <= len("You said: “…”") + LONGEST_QUOTE
+    # The ticket's comment keeps every word.
+    await world.flow.decide(sent.id, "priya", accept=True)
+    assert world.tracker.comments["ATL-12"][0].endswith(f"“{words}”")
+
+
+async def test_an_answer_stands_when_its_message_cannot_be_updated(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+
+    async def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise PortError("Slack could not be reached.")
+
+    monkeypatch.setattr(world.chat, "update_message", unreachable)
+    assert await world.flow.decide(sent.id, "priya", accept=False) == (
+        "Left as it is. I won't ask about moving ATL-12 to Done again. "
+        "The message in Slack could not be updated. Slack could not be reached."
+    )
+    assert world.proposals.get(sent.id).state is ProposalState.REJECTED
+
+
+async def test_one_message_goes_to_one_person(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    mine, theirs = world.record(DONE), world.record(replace(REVIEW, to="sam"))
+    with pytest.raises(ValueError, match="one person"):
+        await world.flow.send([mine, theirs])
+    assert world.chat.outbox == []
+
+
+async def test_a_ticket_that_cannot_be_read_does_not_hold_up_the_others(
+    demo_runtime: Runtime,
+) -> None:
+    world = World(demo_runtime)
+    gone, kept = world.record(replace(REVIEW, issue="ATL-99")), world.record(DONE)
+
+    after, problem = await world.flow.send([gone, kept])
+
+    assert [stored.state for stored in after] == [ProposalState.PENDING, ProposalState.SENT]
+    assert problem is not None
+    assert "ATL-99" in str(problem)
+    (message,) = world.chat.outbox
+    (question,) = world.shown(message.ts)  # Asked alone, so no count above it.
+    assert question.text.startswith("*ATL-12*")
+
+
+async def test_a_message_that_cannot_be_sent_leaves_its_questions_pending(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(demo_runtime)
+
+    async def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise PortError("Slack could not be reached.")
+
+    monkeypatch.setattr(world.chat, "send_direct_message", unreachable)
+    after, problem = await world.flow.send([world.record(DONE), world.record(REVIEW)])
+
+    assert [stored.state for stored in after] == [ProposalState.PENDING] * 2
+    assert str(problem) == "Slack could not be reached."
+
+
+async def test_more_questions_than_fit_go_in_another_message(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(flow_module, "MOST_IN_ONE_MESSAGE", 2)
+    world = World(demo_runtime)
+    first, second, third = await world.asked_together(DONE, REVIEW, UNOWNED)
+
+    one, two = world.chat.outbox
+    assert [part.text.split("\n")[0] for part in world.shown(one.ts)] == [
+        "2 suggestions from standup.",
+        "*ATL-12* Retry &amp; resume imports",
+        "*ATL-14* Fix the dates",
+    ]
+    assert [part.text.split("\n")[0] for part in world.shown(two.ts)] == ["*ATL-30* Tidy the docs"]
+    assert first.message_ts == second.message_ts != third.message_ts
+
+
+async def test_two_answers_at_once_leave_the_message_showing_both(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(demo_runtime)
+    first, second = await world.asked_together(DONE, REVIEW)
+    message = world.chat.outbox[0]
+    show = world.chat.update_message
+    other: list[asyncio.Task[str]] = []
+
+    async def slow_first_update(
+        channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> None:
+        if not other:
+            # The second answer arrives while the first is still on its way to Slack.
+            other.append(asyncio.create_task(world.flow.decide(second.id, "priya", accept=False)))
+            await asyncio.sleep(0.05)
+        await show(channel, ts, text, parts=parts)
+
+    monkeypatch.setattr(world.chat, "update_message", slow_first_update)
+    await world.flow.decide(first.id, "priya", accept=False)
+    await other[0]
+
+    # The message ends as both answers left it, whichever drawing reached Slack first.
+    assert [OPEN in part.text for part in world.shown(message.ts)[1:]] == [False, False]
+    assert message.ts not in world.chat.buttons
 
 
 def test_the_team_record_links_chat_and_tracker(demo_runtime: Runtime) -> None:

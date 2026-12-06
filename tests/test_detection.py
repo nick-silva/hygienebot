@@ -68,7 +68,7 @@ async def test_a_claim_becomes_a_proposal_to_the_tickets_owner() -> None:
 
     assert proposals == [
         Proposal("ATL-12", "status_drift", "priya", "status", "In Progress", "Done",
-                 "ATL-12 is done and merged", "high"),
+                 "ATL-12 is done and merged", "high", speaker="priya"),
     ]  # fmt: skip
     # Priya also spoke about Dana's ticket. Only its owner's words can move a ticket.
     prompt = model.prompts[0]
@@ -112,7 +112,9 @@ async def test_nobody_is_asked_twice_and_an_unowned_ticket_goes_to_the_owner() -
         claim("ATL-20", "In Progress", "picked up ATL-20"),
     )
     text = "ATL-12 is done and merged, and I picked up ATL-20."
-    assert [p.to for p in await detect(model, text, owner_id="you")] == ["priya", "you"]
+    found = await detect(model, text, owner_id="you")
+    assert [p.to for p in found] == ["priya", "you"]
+    assert [p.speaker for p in found] == ["priya", "priya"]  # The owner is asked about her words.
     assert [p.issue for p in await detect(model, text)] == ["ATL-12"]  # No owner, no guess.
 
 

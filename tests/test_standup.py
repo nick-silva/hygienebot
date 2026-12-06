@@ -17,8 +17,8 @@ from hygienebot.fakes import FakeChat, FakeModel, FakeTracker
 from hygienebot.ports import (
     ChannelEvent,
     ChannelMessage,
-    ChatAction,
     ChatMember,
+    MessagePart,
     ModelPort,
     PortError,
     PromptTooLongError,
@@ -53,16 +53,18 @@ class FlakyChat(FakeChat):
     history_down: PortError | None = None
 
     async def send_direct_message(
-        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
+        self, user_id: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> SentMessage:
         if self.sending_down:
             raise PortError("Slack could not be reached.")
-        return await super().send_direct_message(user_id, text, actions=actions)
+        return await super().send_direct_message(user_id, text, parts=parts)
 
-    async def update_message(self, channel: str, ts: str, text: str) -> None:
+    async def update_message(
+        self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> None:
         if self.updating_down:
             raise PortError("Slack could not be reached.")
-        await super().update_message(channel, ts, text)
+        await super().update_message(channel, ts, text, parts=parts)
 
     async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
         if self.history_down is not None:
@@ -132,7 +134,9 @@ class World:
             self.team,
             self.runtime.capture,
             self.runtime.proposals,
-            ProposalFlow(self.runtime.proposals, self.chat, self.tracker),
+            ProposalFlow(
+                self.runtime.proposals, self.chat, self.tracker, name_of=self.team.name_of
+            ),
             self.tracker,
             model,
             self.clock,
@@ -225,6 +229,45 @@ async def test_each_person_is_asked_about_their_own_update(world: World, clock: 
     assert [sent.to_user_id for sent in world.chat.outbox] == ["priya", "sam"]
     assert "Move it to *In Review*?" in world.chat.outbox[1].text
     assert "Update from sam in the standup channel, 1 message." in world.lines
+
+
+async def test_everything_one_update_raises_for_a_person_comes_in_one_message(
+    world: World, clock: FixedClock
+) -> None:
+    world.tracker.issues["ATL-14"] = TrackerIssue(
+        "ATL-14", "Bug", "Fix the dates", "In Progress", "acct-priya"
+    )
+    world.say("priya", "ATL-12 is done, and ATL-14 is in review.")
+    clock.advance(minutes(6))
+    await world.tick()
+
+    (message,) = world.chat.outbox
+    assert message.to_user_id == "priya"
+    assert message.text.startswith("2 suggestions from standup.")
+    assert "Move it to *Done*?" in message.text
+    assert "Move it to *In Review*?" in message.text
+    assert len(world.chat.buttons[message.ts]) == 4
+    assert world.said("ATL-") == [
+        "ATL-12: In Progress -> Done. Asked priya by direct message.",
+        "ATL-14: In Progress -> In Review. Asked priya by direct message.",
+    ]
+
+
+async def test_an_unassigned_ticket_goes_to_the_owner_with_the_speakers_name(
+    world: World, clock: FixedClock
+) -> None:
+    world.tracker.issues["ATL-30"] = TrackerIssue(
+        "ATL-30", "Task", "Tidy the docs", "In Progress", None
+    )
+    world.say("sam", "ATL-20 is done, and ATL-30 is done too.")
+    clock.advance(minutes(6))
+    await world.tick()
+
+    to_sam, to_priya = world.chat.outbox
+    assert (to_sam.to_user_id, to_priya.to_user_id) == ("sam", "priya")
+    assert "You said: “ATL-20 is done”" in to_sam.text
+    assert "ATL-30" not in to_sam.text
+    assert "Sam said: “ATL-30 is done”" in to_priya.text
 
 
 async def test_an_update_that_says_nothing_new_is_read_and_left_at_that(
@@ -514,6 +557,29 @@ async def test_a_question_that_could_not_be_sent_is_sent_later(
     assert world.runtime.proposals.get(pending.id).state is ProposalState.SENT
     assert len(world.model.prompts) == 1  # The update was not read a second time.
     assert world.lines[-1] == "ATL-12: In Progress -> Done. Asked priya by direct message."
+
+
+async def test_questions_that_waited_for_slack_go_out_together(
+    world: World, clock: FixedClock
+) -> None:
+    world.tracker.issues["ATL-14"] = TrackerIssue(
+        "ATL-14", "Bug", "Fix the dates", "In Progress", "acct-priya"
+    )
+    world.chat.sending_down = True
+    world.say("priya", "ATL-12 is done, and ATL-14 is in review.")
+    clock.advance(minutes(6))
+    await world.tick()
+    assert world.said("ATL-") == [
+        "ATL-12: In Progress -> Done. Not sent yet: Slack could not be reached.",
+        "ATL-14: In Progress -> In Review. Not sent yet: Slack could not be reached.",
+    ]
+
+    world.chat.sending_down = False
+    clock.advance(minutes(2))
+    await world.tick()
+    (message,) = world.chat.outbox
+    assert message.text.startswith("2 suggestions from standup.")
+    assert len(world.runtime.proposals.in_state(ProposalState.SENT)) == 2
 
 
 async def test_a_question_that_still_cannot_be_sent_is_tried_again_later(

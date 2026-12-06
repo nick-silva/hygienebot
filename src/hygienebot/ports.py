@@ -99,15 +99,32 @@ class ChatAction:
     primary: bool = False
 
 
+@dataclass(frozen=True)
+class MessagePart:
+    """One piece of a message, with the buttons that belong to it."""
+
+    text: str
+    actions: tuple[ChatAction, ...] = ()
+
+
 class ChatPort(Protocol):
     async def identity(self) -> ChatIdentity: ...
 
     async def send_direct_message(
-        self, user_id: str, text: str, *, actions: Sequence[ChatAction] = ()
-    ) -> SentMessage: ...
+        self, user_id: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> SentMessage:
+        """Send a person a message of their own.
 
-    async def update_message(self, channel: str, ts: str, text: str) -> None:
-        """Replace a message the bot sent, buttons included."""
+        The message shows `parts` one after another, each with its buttons, or
+        `text` alone when there are no parts. `text` also stands for the whole
+        message wherever parts cannot be shown, such as in a notification.
+        """
+        ...
+
+    async def update_message(
+        self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
+    ) -> None:
+        """Replace a message the bot sent, buttons included. `text` and `parts` as for sending."""
         ...
 
     async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:

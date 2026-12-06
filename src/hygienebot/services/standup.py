@@ -9,14 +9,14 @@ nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
 from hygienebot.clock import Clock
 from hygienebot.detection.drift import Statement, detect_status_drift
 from hygienebot.ports import ChannelEvent, ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.services.capture import CaptureService
-from hygienebot.services.flow import ANSWER_WITHIN_WORKING_DAYS, ProposalFlow
+from hygienebot.services.flow import ANSWER_WITHIN_WORKING_DAYS, ProposalFlow, by_recipient
 from hygienebot.services.proposals import ProposalService, ProposalState, StoredProposal
 from hygienebot.services.team import Team
 
@@ -136,7 +136,9 @@ class StandupReader:
     # --- reading -------------------------------------------------------------------
 
     async def read(self, speaker: str, text: str) -> int:
-        """One person's update: find what Jira is missing, store it, and ask each owner.
+        """One person's update: find what Jira is missing, store it, and ask each owner once.
+
+        Each owner gets one message about everything the update raised for them.
 
         Returns how many proposals were new. PortError means the tracker or the
         model could not be asked. Nothing is stored in that case, so the same
@@ -171,7 +173,7 @@ class StandupReader:
             self._report(
                 "Nothing to ask about: the update matches Jira, or says nothing about a ticket."
             )
-        new = 0
+        new: list[StoredProposal] = []
         for proposal in found:
             line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
             if not proposal.to:
@@ -181,13 +183,10 @@ class StandupReader:
             if stored is None:
                 self._report(f"{line}. Not sent: this was asked before.")
                 continue
-            new += 1
-            try:
-                self._report(_result(await self._flow.send(stored)))
-            except PortError as error:
-                # It stays pending. `send_pending` asks once the trouble is over.
-                self._report(f"{line}. Not sent yet: {error}")
-        return new
+            new.append(stored)
+        # What cannot be sent now stays pending. `send_pending` asks once the trouble is over.
+        await self._ask(new, say_unsent=True)
+        return len(new)
 
     async def read_due(self) -> int:
         """Read the update of each person who has gone quiet. Returns how many were read.
@@ -213,12 +212,17 @@ class StandupReader:
         return read
 
     async def send_pending(self) -> int:
-        """Ask about each proposal that was found but could not be sent at the time."""
+        """Ask about each proposal that was found but could not be sent at the time.
+
+        Each person gets one message. What still cannot be sent stays pending,
+        and the first reason is raised once everyone has had their turn.
+        """
         waiting = self._proposals.in_state(
             ProposalState.PENDING, untouched_since=self._clock.now() - PENDING_GRACE
         )
-        for stored in waiting:
-            self._report(_result(await self._flow.send(stored)))
+        problem = await self._ask(waiting, say_unsent=False)
+        if problem is not None:
+            raise problem
         return len(waiting)
 
     async def expire_unanswered(self) -> int:
@@ -227,23 +231,16 @@ class StandupReader:
         A message that cannot be updated does not hold up the others. Its error
         is raised once the rest have had their turn.
         """
-        closed = 0
-        failed: PortError | None = None
         days = ANSWER_WITHIN_WORKING_DAYS
-        for stored in self._proposals.unanswered(working_days=days):
-            try:
-                if not await self._flow.expire(stored):
-                    continue  # Answered at the last moment.
-            except PortError as error:
-                failed = failed or error
-            closed += 1
+        closed, problem = await self._flow.expire(self._proposals.unanswered(working_days=days))
+        for stored in closed:
             self._report(
                 f"{_change(stored)}. No answer within {days} working days, so the question "
                 "is closed and nothing was changed."
             )
-        if failed is not None:
-            raise failed
-        return closed
+        if problem is not None:
+            raise problem
+        return len(closed)
 
     # --- the standing work -----------------------------------------------------------
 
@@ -272,6 +269,25 @@ class StandupReader:
             self._failures, self._retry_at, self._problem = 0, None, None
 
     # --- internals -------------------------------------------------------------------
+
+    async def _ask(
+        self, proposals: Sequence[StoredProposal], *, say_unsent: bool
+    ) -> PortError | None:
+        """Ask each person about their proposals, in one message each, and say what became of each.
+
+        Returns the first reason a proposal could not be sent. With `say_unsent`,
+        each proposal still pending is also reported with that reason.
+        """
+        problem: PortError | None = None
+        for theirs in by_recipient(proposals):
+            after, failed = await self._flow.send(theirs)
+            problem = problem or failed
+            for stored in after:
+                if stored.state is not ProposalState.PENDING:
+                    self._report(_result(stored))
+                elif say_unsent:
+                    self._report(f"{_change(stored)}. Not sent yet: {failed}")
+        return problem
 
     def _on_the_team(self, author_id: str) -> bool:
         if self._team.knows(author_id):

@@ -76,7 +76,12 @@ class Statement:
 
 @dataclass(frozen=True)
 class Proposal:
-    """A change to put to a person. Nothing is applied until they accept it."""
+    """A change to put to a person. Nothing is applied until they accept it.
+
+    `to` is the person asked, and `speaker` the person whose words are the
+    evidence. They differ when a ticket with no assignee goes to the project
+    owner. An empty `speaker` is not known.
+    """
 
     issue: str
     gap: str
@@ -86,6 +91,7 @@ class Proposal:
     to_value: str
     evidence: str
     confidence: str
+    speaker: str = ""
 
 
 def _squash(text: str) -> str:
@@ -182,6 +188,7 @@ async def detect_status_drift(
                     to_value=claim.implied_status,
                     evidence=quote,
                     confidence=claim.confidence,
+                    speaker=statement.author_id,
                 ),
             )
     return list(proposals.values())

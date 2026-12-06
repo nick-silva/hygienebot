@@ -4,7 +4,7 @@ Seven milestones take the bot from an empty repository to a public v1.0. Each en
 
 A ticked box is a work package that has landed. "Maintainer's part" lists what only a person can do, such as creating accounts.
 
-**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals and their expiry, the direct message with Accept and Reject, the Jira write-back and reading the standup channel are built. Their boxes are ticked once each package is whole and has been seen working against the sandbox.
+**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals and their expiry, one direct message per person with Accept and Reject on each ticket, the Jira write-back and reading the standup channel are built. Their boxes are ticked once each package is whole and has been seen working against the sandbox.
 
 ## M0 Skeleton
 
@@ -78,7 +78,7 @@ The bot checks the team's own rules and stays out of the way.
 - [ ] Remaining drift types: blocker, date or scope slip, ownership change, untracked work
 - [ ] Edit modal, and mute scopes, durations and reasons
 - [ ] Setup wizard in the browser: first-run setup code, the three connection steps, sign-in by Slack link. Moved here from M0 (decision D-025)
-- [ ] Digest that updates in place, Accept all, working hours, daily cap, team pause
+- [ ] Accept all, working hours, daily cap, team pause. The digest that updates in place moved to M1 (decision D-030)
 - [ ] App Home tab, flagged-message shortcut, self-report by DM
 - [ ] Simulator v2: rule-violation scenarios, time control, and a scorecard by rule
 

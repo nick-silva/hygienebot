@@ -1,10 +1,17 @@
-"""A proposal's life after it is found: asking the owner, and acting on the answer."""
+"""A proposal's life after it is found: asking the owner, and acting on the answer.
+
+The proposals from one update reach each person in one message, with a pair
+of buttons for each. An answer changes only its own part of that message.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+import threading
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
-from hygienebot.ports import ChatAction, ChatPort, PortError, TrackerPort
+from hygienebot.ports import ChatAction, ChatPort, MessagePart, PortError, TrackerPort
 from hygienebot.services.proposals import (
     ProposalError,
     ProposalService,
@@ -16,6 +23,22 @@ ACCEPT = "proposal.accept"
 REJECT = "proposal.reject"
 ANSWER_WITHIN_WORKING_DAYS = 5
 """How long a question waits for its answer before it closes by itself."""
+MOST_IN_ONE_MESSAGE = 10
+"""Questions in one message. More go in another, which keeps each within Slack's limits."""
+LONGEST_QUOTE = 300
+"""How much of a person's words a question shows. Longer words are cut, and marked as cut."""
+DRAW_WAIT_SECONDS = 30.0
+"""How long a message waits for another drawing of a message to finish."""
+NO_COMMENT = "The comment was not added."
+
+
+class Batch(NamedTuple):
+    """Proposals after the bot acted on several at once."""
+
+    proposals: list[StoredProposal]
+    """Each one as it is now."""
+    problem: PortError | None
+    """The first thing that went wrong, if anything did."""
 
 
 def _plain(text: str) -> str:
@@ -23,30 +46,81 @@ def _plain(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def question(stored: StoredProposal, summary: str) -> str:
+def _shortened(words: str) -> str:
+    if len(words) <= LONGEST_QUOTE:
+        return words
+    cut = words[:LONGEST_QUOTE]
+    return (cut.rsplit(" ", 1)[0] or cut) + "…"
+
+
+def by_recipient(proposals: Sequence[StoredProposal]) -> list[list[StoredProposal]]:
+    """Proposals grouped by the person they go to, in the order each person first appears."""
+    groups: dict[str, list[StoredProposal]] = {}
+    for stored in proposals:
+        groups.setdefault(stored.proposal.to, []).append(stored)
+    return list(groups.values())
+
+
+def question(stored: StoredProposal, summary: str | None, said_by: str = "You") -> str:
+    """One proposal as a question: the ticket, the words it rests on, and the change."""
     p = stored.proposal
+    title = f"*{p.issue}* {_plain(summary)}" if summary else f"*{p.issue}*"
     return (
-        f"*{p.issue}* {_plain(summary)}\n"
-        f"You said: \u201c{_plain(p.evidence)}\u201d\n"
+        f"{title}\n"
+        f"{_plain(said_by)} said: “{_plain(_shortened(p.evidence))}”\n"
         f"Jira says *{_plain(p.from_value)}*. Move it to *{_plain(p.to_value)}*?"
     )
 
 
-def comment(stored: StoredProposal, accepted_by: str | None) -> str:
-    """What the bot writes on a ticket it moved: the change, who said yes, and their words."""
+def outcome(stored: StoredProposal) -> str:
+    """What became of a proposal, as a sentence for the person who was asked."""
+    p = stored.proposal
+    again = f"I won't ask about moving {p.issue} to {p.to_value} again."
+    match stored.state:
+        case ProposalState.APPLIED:
+            done = f"Done. {p.issue} is now {p.to_value} in Jira."
+            if stored.note and stored.note.startswith(NO_COMMENT):
+                return f"{done} I could not add my comment to the ticket."
+            return done
+        case ProposalState.REJECTED:
+            return f"Left as it is. {again}"
+        case ProposalState.EXPIRED:
+            days = ANSWER_WITHIN_WORKING_DAYS
+            return f"No answer within {days} working days, so I left it as it is. {again}"
+        case ProposalState.RESOLVED:
+            return stored.note or f"{p.issue} changed in Jira by itself, so I changed nothing."
+        case ProposalState.FAILED:
+            return f"I could not move {p.issue}. {stored.note or ''}".rstrip()
+        case ProposalState.ACCEPTED:
+            return f"Accepted. Moving {p.issue} in Jira now."
+        case _:
+            return "Waiting for an answer."
+
+
+def comment(stored: StoredProposal, accepted_by: str | None, said_by: str | None = None) -> str:
+    """What the bot writes on a ticket it moved: the change, who said yes, and the words.
+
+    `said_by` names whoever wrote the words, when that was not the person who accepted.
+    """
     p = stored.proposal
     who = accepted_by or "The person who was asked"
-    return (
-        f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack, "
-        f"after writing in standup: \u201c{p.evidence}\u201d"
-    )
+    moved = f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack"
+    if said_by is None:
+        return f"{moved}, after writing in standup: “{p.evidence}”"
+    return f"{moved}. {said_by} wrote in standup: “{p.evidence}”"
 
 
-def _expired(stored: StoredProposal) -> str:
+def _answered(stored: StoredProposal) -> str:
     p = stored.proposal
+    change = f"{_plain(p.from_value)} → {_plain(p.to_value)}"
+    return f"*{p.issue}*: {change}\n{_plain(outcome(stored))}"
+
+
+def _buttons(stored: StoredProposal) -> tuple[ChatAction, ...]:
+    value = str(stored.id)
     return (
-        f"No answer within {ANSWER_WITHIN_WORKING_DAYS} working days, so I left it as it is. "
-        f"I won't ask about moving {p.issue} to {p.to_value} again."
+        ChatAction(ACCEPT, "Accept", value, primary=True),
+        ChatAction(REJECT, "Reject", value),
     )
 
 
@@ -63,97 +137,172 @@ class ProposalFlow:
         self._chat = chat
         self._tracker = tracker
         self._name_of = name_of
+        # Answers arrive on several threads at once. Messages are drawn one at a
+        # time, so two drawings of the same message cannot land out of order.
+        self._drawing = threading.Lock()
 
-    async def send(self, stored: StoredProposal) -> StoredProposal:
-        """Ask the owner, unless the tracker has caught up by itself in the meantime."""
-        p = stored.proposal
-        issue = await self._tracker.get_issue(p.issue)
-        if issue.status != p.from_value:
-            return self._proposals.move(
-                stored.id, ProposalState.RESOLVED, actor="bot", note=f"Already {issue.status}."
-            )
-        sent = await self._chat.send_direct_message(
-            p.to,
-            question(stored, issue.summary),
-            actions=(
-                ChatAction(ACCEPT, "Accept", str(stored.id), primary=True),
-                ChatAction(REJECT, "Reject", str(stored.id)),
-            ),
-        )
-        return self._proposals.move(
-            stored.id, ProposalState.SENT, actor="bot", message_ts=f"{sent.channel}/{sent.ts}"
-        )
+    async def send(self, proposals: Sequence[StoredProposal]) -> Batch:
+        """Ask one person about their proposals, in one message with buttons for each.
+
+        Each ticket is read again first, and one that has caught up by itself
+        is not asked about. A proposal that could not be sent stays pending, to
+        be sent later, and `problem` says why.
+        """
+        if len({stored.proposal.to for stored in proposals}) > 1:
+            raise ValueError("One message goes to one person.")
+        now = {stored.id: stored for stored in proposals}
+        asking: list[tuple[StoredProposal, str]] = []
+        problem: PortError | None = None
+        for stored in proposals:
+            p = stored.proposal
+            try:
+                issue = await self._tracker.get_issue(p.issue)
+            except PortError as error:
+                problem = problem or error
+                continue  # One ticket that cannot be read does not hold up the others.
+            if issue.status != p.from_value:
+                now[stored.id] = self._proposals.move(
+                    stored.id, ProposalState.RESOLVED, actor="bot", note=f"Already {issue.status}."
+                )
+            else:
+                asking.append((stored, issue.summary))
+
+        for start in range(0, len(asking), MOST_IN_ONE_MESSAGE):
+            batch = asking[start : start + MOST_IN_ONE_MESSAGE]
+            text, parts = self._compose([(stored, summary, True) for stored, summary in batch])
+            try:
+                sent = await self._chat.send_direct_message(
+                    batch[0][0].proposal.to, text, parts=parts
+                )
+            except PortError as error:
+                problem = problem or error
+                break
+            where = f"{sent.channel}/{sent.ts}"
+            for stored, summary in batch:
+                now[stored.id] = self._proposals.move(
+                    stored.id, ProposalState.SENT, actor="bot", message_ts=where, summary=summary
+                )
+        return Batch(list(now.values()), problem)
 
     async def decide(self, proposal_id: int, by: str, *, accept: bool) -> str:
-        """Carry out the owner's answer and return the line that replaces the buttons."""
+        """Carry out the owner's answer, show it in the message, and say what became of it."""
         stored = self._proposals.get(proposal_id)
         p = stored.proposal
         if by != p.to:
             raise ProposalError("Only the person who was asked can answer this.")
-        if stored.state is ProposalState.EXPIRED:
-            # Its buttons outlive it when the message could not be updated at the time.
-            outcome = _expired(stored)
-            await self._replace(stored, outcome)
-            return outcome
         if stored.state is not ProposalState.SENT:
+            # The message still showed its buttons: it was drawn before an answer
+            # landed, or could not be updated when the question closed. Show it as
+            # it is now. An answer still being carried out shows itself when done.
+            if stored.state is not ProposalState.ACCEPTED:
+                await self._draw(stored)
+            if stored.state is ProposalState.EXPIRED:
+                return outcome(stored)
             return f"This was already answered ({stored.state.value})."
 
-        if not accept:
-            self._proposals.move(proposal_id, ProposalState.REJECTED, actor=by)
-            outcome = f"Left as it is. I won't ask about moving {p.issue} to {p.to_value} again."
-        else:
+        if accept:
             self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
-            outcome = await self._apply(stored, by)
-        await self._replace(stored, outcome)
-        return outcome
-
-    async def expire(self, stored: StoredProposal) -> bool:
-        """Close a question that went unanswered for too long, and take its buttons away.
-
-        False means it was answered in the meantime, and nothing changed. When
-        the message cannot be updated, the question is closed all the same and
-        PortError says why. A press on one of its buttons then updates it.
-        """
+            after = await self._apply(stored, by)
+        else:
+            after = self._proposals.move(proposal_id, ProposalState.REJECTED, actor=by)
         try:
-            closed = self._proposals.move(stored.id, ProposalState.EXPIRED, actor="bot")
-        except ProposalError:
-            return False
-        await self._replace(closed, _expired(closed))
-        return True
+            await self._draw(after)
+        except PortError as error:
+            # The answer stands. The message catches up at the next press on it.
+            return f"{outcome(after)} The message in Slack could not be updated. {error}"
+        return outcome(after)
 
-    async def _apply(self, stored: StoredProposal, by: str) -> str:
+    async def expire(self, due: Sequence[StoredProposal]) -> Batch:
+        """Close each question that went unanswered for too long, and take away its buttons.
+
+        `proposals` are the questions closed: one answered in the meantime is
+        left as it is. Each message is updated once. When one cannot be, its
+        questions are closed all the same and `problem` says why. A press on
+        one of its buttons updates it then.
+        """
+        closed: list[StoredProposal] = []
+        for stored in due:
+            try:
+                closed.append(self._proposals.move(stored.id, ProposalState.EXPIRED, actor="bot"))
+            except ProposalError:
+                continue  # Answered at the last moment.
+        problem: PortError | None = None
+        for stored in {stored.message_ts: stored for stored in closed}.values():
+            try:
+                await self._draw(stored)
+            except PortError as error:
+                problem = problem or error
+        return Batch(closed, problem)
+
+    async def _apply(self, stored: StoredProposal, by: str) -> StoredProposal:
         p = stored.proposal
         try:
             # Read the ticket again: it may have moved while the question sat unanswered.
             issue = await self._tracker.get_issue(p.issue)
             if issue.status != p.from_value:
-                self._proposals.move(
-                    stored.id, ProposalState.RESOLVED, actor="bot", note=f"Now {issue.status}."
+                return self._proposals.move(
+                    stored.id,
+                    ProposalState.RESOLVED,
+                    actor="bot",
+                    note=f"{p.issue} is already {issue.status}, so I changed nothing.",
                 )
-                return f"{p.issue} is already {issue.status}, so I changed nothing."
             await self._tracker.move_issue(p.issue, p.to_value)
         except PortError as error:
-            self._proposals.move(stored.id, ProposalState.FAILED, actor="bot", note=str(error))
-            return f"I could not move {p.issue}. {error}"
-        done = f"Done. {p.issue} is now {p.to_value} in Jira."
+            return self._proposals.move(
+                stored.id, ProposalState.FAILED, actor="bot", note=str(error)
+            )
         try:
-            await self._tracker.add_comment(p.issue, comment(stored, self._name_of(by)))
+            await self._tracker.add_comment(
+                p.issue, comment(stored, self._name_of(by), self._writer(stored))
+            )
         except PortError as error:
             # The ticket did move, which is what was asked for. Only the note is missing.
-            self._proposals.move(
-                stored.id,
-                ProposalState.APPLIED,
-                actor="bot",
-                note=f"The comment was not added. {error}",
+            return self._proposals.move(
+                stored.id, ProposalState.APPLIED, actor="bot", note=f"{NO_COMMENT} {error}"
             )
-            return f"{done} I could not add my comment to the ticket."
-        self._proposals.move(stored.id, ProposalState.APPLIED, actor="bot")
-        return done
+        return self._proposals.move(stored.id, ProposalState.APPLIED, actor="bot")
 
-    async def _replace(self, stored: StoredProposal, outcome: str) -> None:
-        channel, _, ts = (stored.message_ts or "").partition("/")
-        if channel and ts:
-            p = stored.proposal
-            change = f"{_plain(p.from_value)} \u2192 {_plain(p.to_value)}"
-            text = f"*{p.issue}*: {change}\n{_plain(outcome)}"
-            await self._chat.update_message(channel, ts, text)
+    def _writer(self, stored: StoredProposal) -> str | None:
+        """Who wrote the words a proposal rests on, when it was not the person asked."""
+        p = stored.proposal
+        if not p.speaker or p.speaker == p.to:
+            return None
+        return self._name_of(p.speaker) or "A teammate"
+
+    def _compose(
+        self, items: Sequence[tuple[StoredProposal, str | None, bool]]
+    ) -> tuple[str, list[MessagePart]]:
+        """A message about these proposals, each with its ticket's title and whether it is open.
+
+        An open one is a question with its buttons. Any other shows what became of it.
+        """
+        parts: list[MessagePart] = []
+        if len(items) > 1:
+            parts.append(MessagePart(f"{len(items)} suggestions from standup."))
+        for stored, summary, still_open in items:
+            if still_open:
+                asked = question(stored, summary, self._writer(stored) or "You")
+                parts.append(MessagePart(asked, _buttons(stored)))
+            else:
+                parts.append(MessagePart(_answered(stored)))
+        return "\n\n".join(part.text for part in parts), parts
+
+    async def _draw(self, stored: StoredProposal) -> None:
+        """Show the message that asks about this proposal as things stand now."""
+        where = stored.message_ts or ""
+        channel, _, ts = where.partition("/")
+        if not (channel and ts):
+            return
+        # Wait off this thread's event loop. A wait that runs out draws all the same.
+        held = await asyncio.to_thread(self._drawing.acquire, timeout=DRAW_WAIT_SECONDS)
+        try:
+            items = self._proposals.on_message(where)
+            if not items:
+                return
+            text, parts = self._compose(
+                [(item, item.summary, item.state is ProposalState.SENT) for item in items]
+            )
+            await self._chat.update_message(channel, ts, text, parts=parts)
+        finally:
+            if held:
+                self._drawing.release()

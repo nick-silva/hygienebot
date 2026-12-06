@@ -118,10 +118,15 @@ class ProposalRow(Base):
     from_value: Mapped[str] = mapped_column(String(120), nullable=False)
     to_value: Mapped[str] = mapped_column(String(120), nullable=False)
     evidence: Mapped[str] = mapped_column(Text, nullable=False)
+    # Whose words the evidence is. Empty for proposals stored before this was kept.
+    speaker: Mapped[str | None] = mapped_column(String(120), nullable=True)
     confidence: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The message that asks about it, as "channel/ts". Several proposals can share one.
     message_ts: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The ticket's title as that message showed it, so the message can be shown again.
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
 
