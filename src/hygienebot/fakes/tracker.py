@@ -9,7 +9,11 @@ from hygienebot.ports import PortError, TrackerIssue, TrackerProject, TrackerUse
 
 
 class FakeTracker:
-    """Stands in for Jira: projects, issues and a workflow of allowed moves."""
+    """Stands in for Jira: projects, issues and a workflow of allowed moves.
+
+    `done_statuses` are the statuses in the Done category, the ones that count
+    as finished.
+    """
 
     def __init__(
         self,
@@ -17,6 +21,7 @@ class FakeTracker:
         issues: Iterable[TrackerIssue] = (),
         workflow: Mapping[str, Sequence[str]] | None = None,
         *,
+        done_statuses: Iterable[str] = ("Done",),
         bot_name: str = "Hygiene Bot",
         token_expired: bool = False,
     ) -> None:
@@ -25,6 +30,7 @@ class FakeTracker:
         self.workflow: dict[str, tuple[str, ...]] = {
             status: tuple(targets) for status, targets in (workflow or {}).items()
         }
+        self.done_statuses = frozenset(done_statuses)
         self.bot_name = bot_name
         self.token_expired = token_expired
         self.comments: dict[str, list[str]] = {}
@@ -54,6 +60,7 @@ class FakeTracker:
         project: str | None = None,
         status: str | None = None,
         assignee_id: str | None = None,
+        exclude_done: bool = False,
     ) -> list[TrackerIssue]:
         self._require_login()
         found = [
@@ -62,6 +69,7 @@ class FakeTracker:
             if (project is None or issue.key.startswith(f"{project}-"))
             and (status is None or issue.status == status)
             and (assignee_id is None or issue.assignee_id == assignee_id)
+            and not (exclude_done and issue.status in self.done_statuses)
         ]
         return sorted(found, key=lambda issue: issue.key)
 

@@ -33,7 +33,7 @@ Someone says a ticket is done, or that they have started it, and the ticket has 
 
 For each standup update the bot does this:
 
-1. **Collects the tickets worth asking about.** They are the speaker's own tickets in the team's project, closed ones included, and any ticket the update names by key. If there are none, the model is not called.
+1. **Collects the tickets worth asking about.** They are the speaker's own unfinished tickets in the team's project, and any ticket the update names by key, whatever its status. A ticket is finished when its status is in Jira's Done category, whatever the workflow calls it: Done, Closed or Resolved. If there are no tickets to offer, the model is not called.
 2. **Asks the model one question.** It gets the update and those tickets, each with its current status and the statuses its workflow allows next. It answers with a list: which ticket, which status the words imply, the exact words, and how sure it is. An answer that does not come back in that form is asked for once more, with a note that says what was wrong. If the second answer cannot be used either, or the update and its tickets are too long for the model's [context](connections.md#how-much-one-call-can-hold), the update is dropped and the bot says why. It is not read again.
 3. **Checks every answer in code.** An answer is dropped unless all of these hold:
    - the ticket was one of those offered;

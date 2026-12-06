@@ -218,7 +218,7 @@ Use a dedicated account for the bot, so its changes are easy to tell apart, and 
 
 From the environment, the settings are `HYGIENEBOT_JIRA_SITE_URL`, `HYGIENEBOT_JIRA_EMAIL` and `HYGIENEBOT_JIRA_AUTH`, and the token is `HYGIENEBOT_JIRA_API_TOKEN`.
 
-The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, add a comment, and create an issue. An accepted proposal uses the first two, and setting up a test team uses the third.
+The check signs in and counts the projects the account can see. A token that is rejected, an account with no project, and a site address that is not Jira each get their own message. The client reads who the bot is, projects, issues, a bounded search that can leave out finished issues, and the statuses an issue may move to. It can also move an issue to an allowed status, confirming afterwards that it got there, add a comment, and create an issue. An accepted proposal uses the first two, and setting up a test team uses the third.
 
 The bot account needs permission to move issues and to comment in the team's project. If it may not comment, an accepted change still moves the ticket, and the bot says that its comment is missing.
 

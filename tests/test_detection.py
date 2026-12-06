@@ -116,6 +116,19 @@ async def test_nobody_is_asked_twice_and_an_unowned_ticket_goes_to_the_owner() -
     assert [p.issue for p in await detect(model, text)] == ["ATL-12"]  # No owner, no guess.
 
 
+async def test_a_finished_ticket_is_offered_only_when_named() -> None:
+    issues = tracker()
+    issues.issues["ATL-9"] = TrackerIssue("ATL-9", "Story", "Old import job", "Done", "priya")
+    model = model_saying()
+
+    await detect_status_drift([Statement("priya", SAID)], issues, model, project="ATL")
+    assert "ATL-9" not in model.prompts[0]  # Hers, but finished, so it is left out.
+
+    reopened = "ATL-9 broke again overnight, so I am back on it."
+    await detect_status_drift([Statement("priya", reopened)], issues, model, project="ATL")
+    assert '- ATL-9: "Old import job". Status in the tracker: Done.' in model.prompts[1]
+
+
 async def test_no_ticket_to_talk_about_means_no_call_to_the_model() -> None:
     model = model_saying()
     statements = [Statement(author_id="sam", text="Nothing to report today.")]

@@ -156,7 +156,14 @@ class TrackerPort(Protocol):
         project: str | None = None,
         status: str | None = None,
         assignee_id: str | None = None,
-    ) -> list[TrackerIssue]: ...
+        exclude_done: bool = False,
+    ) -> list[TrackerIssue]:
+        """Issues that match every filter given, which must include a project, status or assignee.
+
+        `exclude_done` leaves out finished issues: those whose status is in the
+        tracker's Done category, whatever the workflow calls it.
+        """
+        ...
 
     async def transitions(self, key: str) -> list[str]:
         """Statuses this issue may move to from where it is now."""

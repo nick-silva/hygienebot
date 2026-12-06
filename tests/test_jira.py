@@ -123,6 +123,19 @@ async def test_a_search_is_bounded_quoted_and_follows_page_tokens() -> None:
         await site.tracker().search()
 
 
+async def test_a_search_can_leave_out_finished_issues_by_their_category() -> None:
+    site = Site()
+    await site.tracker().search(project="ATL", assignee_id="a1", exclude_done=True)
+    first = json.loads(site.requests[0].content)
+    assert first["jql"] == (
+        'project = "ATL" AND assignee = "a1" AND statusCategory != Done ORDER BY key ASC'
+    )
+
+    # Leaving out finished issues does not bound a search by itself.
+    with pytest.raises(PortError, match="needs a project"):
+        await site.tracker().search(exclude_done=True)
+
+
 async def test_transitions_are_the_statuses_an_issue_may_move_to() -> None:
     assert await Site().tracker().transitions("ATL-1") == ["In Progress"]
 

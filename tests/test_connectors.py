@@ -151,6 +151,28 @@ async def test_tracker_reads_issues_and_filters_them() -> None:
         await tracker.get_issue("ATL-99")
 
 
+async def test_tracker_can_leave_out_finished_issues() -> None:
+    tracker = FakeTracker(
+        projects=[TrackerProject("ATL", "Atlas")],
+        issues=[
+            TrackerIssue("ATL-1", "Story", "First", "In Progress", "priya"),
+            TrackerIssue("ATL-2", "Story", "Second", "Done", "priya"),
+            TrackerIssue("ATL-3", "Story", "Third", "Closed", "priya"),
+        ],
+        workflow={"In Progress": ["Done"], "Done": [], "Closed": []},
+        done_statuses=("Done", "Closed"),
+    )
+
+    everything = await tracker.search(assignee_id="priya")
+    assert [issue.key for issue in everything] == ["ATL-1", "ATL-2", "ATL-3"]
+    unfinished = await tracker.search(assignee_id="priya", exclude_done=True)
+    assert [issue.key for issue in unfinished] == ["ATL-1"]
+
+    await tracker.move_issue("ATL-1", "Done")
+    assert await tracker.search(assignee_id="priya", exclude_done=True) == []
+    assert FakeTracker().done_statuses == {"Done"}
+
+
 async def test_tracker_offers_only_the_moves_its_workflow_allows() -> None:
     tracker = _tracker()
 

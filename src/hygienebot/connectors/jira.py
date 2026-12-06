@@ -113,6 +113,7 @@ class JiraTracker:
         project: str | None = None,
         status: str | None = None,
         assignee_id: str | None = None,
+        exclude_done: bool = False,
     ) -> list[TrackerIssue]:
         clauses = [
             f"{name} = {quote_jql(value)}"
@@ -122,6 +123,9 @@ class JiraTracker:
         if not clauses:
             # Jira refuses a search with no limits, and the bot never needs one.
             raise PortError("A search needs a project, a status or an assignee.")
+        if exclude_done:
+            # The category, not a status name: a workflow may call it Done, Closed or Resolved.
+            clauses.append("statusCategory != Done")
         jql = " AND ".join(clauses) + " ORDER BY key ASC"
         found: list[TrackerIssue] = []
         token: str | None = None

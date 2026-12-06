@@ -124,11 +124,13 @@ async def detect_status_drift(
     """
     proposals: dict[tuple[str, str], Proposal] = {}
     for statement in statements:
-        # Candidates: the speaker's own tickets, and any ticket named outright.
+        # Candidates: the speaker's own unfinished tickets, and any ticket named
+        # outright, whatever its status. A finished ticket is rarely what an update
+        # is about unless it names it, and a long history would crowd the prompt.
         candidates = {
             issue.key: issue
             for issue in await tracker.search(
-                project=project, assignee_id=tracker_id(statement.author_id)
+                project=project, assignee_id=tracker_id(statement.author_id), exclude_done=True
             )
         }
         for key in ISSUE_KEY.findall(statement.text):
