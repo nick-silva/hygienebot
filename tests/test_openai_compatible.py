@@ -142,6 +142,8 @@ async def test_a_server_without_a_key_gets_no_authorization_header() -> None:
         (completion(""), "empty"),
         (completion(None), "empty"),
         (completion(GOOD, finish_reason="length"), "cut off"),
+        # A reasoning model that ran out of room before its answer was cut off, not empty.
+        (completion("", finish_reason="length"), "cut off"),
         (
             completion(None, message={"role": "assistant", "content": None, "refusal": "No."}),
             "declined",
@@ -155,6 +157,14 @@ async def test_an_answer_that_does_not_fit_is_refused(reply: object, problem: st
     provider.answer = lambda _payload: httpx2.Response(200, json=reply)
     with pytest.raises(ModelOutputError, match=problem):
         await provider.model().complete("anything", Verdict)
+
+
+async def test_reasoning_left_in_front_of_the_answer_is_skipped() -> None:
+    provider = Provider()
+    provider.answer = lambda _payload: httpx2.Response(
+        200, json=completion(f"<think>Two and two make four.</think>\n{GOOD}")
+    )
+    assert await provider.model().complete("anything", Verdict) == Verdict(answer=4, status="ready")
 
 
 @pytest.mark.parametrize(

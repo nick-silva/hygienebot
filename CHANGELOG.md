@@ -19,6 +19,9 @@ Milestone M1 (standup drift), in progress.
 - The words of a channel message are deleted 90 days after it was written, and a message that could not be read within three days is given up. An existing database gains a table for this on start, after a snapshot.
 - The Slack app manifest now switches on interactivity, which buttons need, and asks to read the channels the bot was added to. An app created from an earlier manifest has to be updated, and the health check names what is missing until it is.
 - A second scenario, a standup thread that is mostly chatter. It led to a rule in code: only a ticket's assignee can move it by what they say.
+- A local model gets a context of 8,192 tokens on every call, where the model server's default could be smaller than the prompt and cut it short without a word. `HYGIENEBOT_LLM_CONTEXT_TOKENS`, or `hygienebot connect llm`, sets another size. Half of the context, up to 4,096 tokens, is kept for the reply. A prompt that might not fit is not sent, and `hygienebot doctor` names the context size next to how much of the model is on the GPU.
+- An answer from the model that cannot be used is asked for once more, with a note saying what was wrong. When the second answer cannot be used either, or the prompt is too long, the update is dropped, and `serve`, `standup` and `eval` say which update and why.
+- A reasoning model's thinking is skipped when a server leaves it in front of the answer. A reply cut off while the model was still reasoning is reported as cut off, not as empty.
 
 ## 0.1.0, 2026-12-01
 

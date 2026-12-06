@@ -44,7 +44,7 @@ from hygienebot.connectors.slack_manifest import (
 from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
-from hygienebot.detection import score
+from hygienebot.detection import Proposal, score
 from hygienebot.detection.run import detect_in_scenario
 from hygienebot.gpuguard import (
     GUARDED_RUN_ENV,
@@ -62,6 +62,7 @@ from hygienebot.ports import ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.redaction import REDACTOR, configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
+from hygienebot.scenarios.schema import Scenario
 from hygienebot.services.connections import ConnectionView
 from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
 from hygienebot.services.proposals import ProposalError
@@ -363,6 +364,19 @@ def run_hello(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+async def evaluate_one(
+    scenario: Scenario, model: ModelPort
+) -> tuple[list[Proposal], list[tuple[str, PortError]]]:
+    """What the detector proposes for one scenario, and whose updates it could not read."""
+    dropped: list[tuple[str, PortError]] = []
+    proposals = await detect_in_scenario(
+        scenario,
+        model,
+        on_dropped=lambda statement, error: dropped.append((statement.author_id, error)),
+    )
+    return proposals, dropped
+
+
 def run_eval(args: argparse.Namespace) -> int:
     """Run the detector on scenarios with known answers, using the connected model."""
     scenarios = [get_builtin(args.scenario)] if args.scenario else builtin_scenarios()
@@ -380,7 +394,7 @@ def run_eval(args: argparse.Namespace) -> int:
         perfect = True
         for scenario in scenarios:
             try:
-                proposals = asyncio.run(detect_in_scenario(scenario, cast(ModelPort, model)))
+                proposals, dropped = asyncio.run(evaluate_one(scenario, cast(ModelPort, model)))
             except PortError as error:
                 say(f"{scenario.id}: stopped. {error}")
                 if error.fix:
@@ -389,8 +403,11 @@ def run_eval(args: argparse.Namespace) -> int:
             result = score(scenario, proposals)
             expected, correct = expected + result.expected, correct + result.correct
             proposed += result.proposed
-            perfect = perfect and result.perfect
+            # An update that was not read was not measured, even where nothing was missed.
+            perfect = perfect and result.perfect and not dropped
             say(f"{scenario.id}: {result.correct} of {result.expected} expected proposals found")
+            for author, problem in dropped:
+                say(f"  NOT READ: the update from {author}. {problem}")
             for proposal in proposals:
                 say(
                     f"  proposed to {proposal.to}: {proposal.issue} {proposal.from_value} -> "

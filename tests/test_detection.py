@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from hygienebot import cli
+from hygienebot.connectors.factory import env_name
 from hygienebot.detection import Proposal, Statement, detect_status_drift, score
 from hygienebot.detection.drift import Extraction
 from hygienebot.detection.run import detect_in_scenario
 from hygienebot.fakes import FakeModel, FakeTracker
-from hygienebot.ports import TrackerIssue, TrackerProject
+from hygienebot.ports import (
+    ModelOutputError,
+    PortError,
+    PromptTooLongError,
+    TrackerIssue,
+    TrackerProject,
+)
 from hygienebot.scenarios import get_builtin
+from tests.test_ollama import MODEL, reply_for, stub_model_server
+from tests.webstub import serving
 
 pytestmark = pytest.mark.anyio
 
@@ -112,10 +123,91 @@ async def test_no_ticket_to_talk_about_means_no_call_to_the_model() -> None:
     assert model.prompts == []
 
 
-async def test_an_answer_the_model_gets_wrong_is_skipped_not_guessed() -> None:
+Dropped = list[tuple[Statement, PortError]]
+
+
+def keeping(dropped: Dropped) -> Callable[[Statement, PortError], None]:
+    return lambda statement, error: dropped.append((statement, error))
+
+
+async def test_an_answer_the_model_gets_wrong_twice_is_dropped_not_guessed() -> None:
     model = FakeModel()
     model.script(Extraction, lambda _prompt: {"claims": [{"issue_key": "ATL-12"}]})
-    assert await detect(model) == []
+    dropped: Dropped = []
+
+    assert await detect(model, on_dropped=keeping(dropped)) == []
+
+    assert len(model.prompts) == 2  # Asked once more before it was dropped.
+    ((statement, error),) = dropped
+    assert statement.author_id == "priya"
+    assert isinstance(error, ModelOutputError)
+    assert str(error) == (
+        "The model was asked twice, and both times 3 field(s) did not match Extraction."
+    )
+
+
+async def test_the_second_try_says_what_was_wrong_with_the_first() -> None:
+    answers = iter(
+        [{"claims": "none"}, {"claims": [claim("ATL-12", "Done", "ATL-12 is done and merged")]}]
+    )
+    model = FakeModel()
+    model.script(Extraction, lambda _prompt: next(answers))
+
+    assert [proposal.issue for proposal in await detect(model)] == ["ATL-12"]
+
+    first, second = model.prompts
+    # At temperature 0 the same prompt would bring the same answer, so the second differs.
+    assert second.startswith(first)
+    assert second.endswith(
+        "Your first answer to this could not be used: 1 field(s) did not match Extraction. "
+        "Answer again with one JSON object that matches the schema, and nothing else. "
+        "Keep any reasoning short."
+    )
+
+
+async def test_two_different_problems_are_both_named() -> None:
+    answers = iter([{"claims": "none"}, {"claims": [{"issue_key": "ATL-12"}]}])
+    model = FakeModel()
+    model.script(Extraction, lambda _prompt: next(answers))
+    dropped: Dropped = []
+    await detect(model, on_dropped=keeping(dropped))
+    assert str(dropped[0][1]) == (
+        "The model was asked twice, and neither answer could be used: first 1 field(s) did not "
+        "match Extraction, then 3 field(s) did not match Extraction."
+    )
+
+
+async def test_a_prompt_too_long_for_the_model_is_dropped_without_a_second_try() -> None:
+    def answers(prompt: str) -> dict[str, Any]:
+        if "a long story" in prompt:
+            raise PromptTooLongError("The prompt is too long.", "Give the model a larger context.")
+        return {"claims": [claim("ATL-12", "Done", "ATL-12 is done and merged")]}
+
+    model = FakeModel()
+    model.script(Extraction, answers)
+    statements = [Statement("priya", "ATL-12: a long story."), Statement("priya", SAID)]
+    dropped: Dropped = []
+
+    proposals = await detect_status_drift(
+        statements, tracker(), model, project="ATL", on_dropped=keeping(dropped)
+    )
+
+    assert [proposal.issue for proposal in proposals] == ["ATL-12"]  # The other update counts.
+    assert len(model.prompts) == 2  # One for each update. The same prompt would not fit again.
+    ((statement, error),) = dropped
+    assert statement.text == "ATL-12: a long story."
+    assert error.fix == "Give the model a larger context."
+
+
+async def test_a_model_that_cannot_be_reached_is_not_asked_twice() -> None:
+    def down(_prompt: str) -> object:
+        raise PortError("Nothing answered at the model server's address.")
+
+    model = FakeModel()
+    model.script(Extraction, down)
+    with pytest.raises(PortError, match="Nothing answered"):
+        await detect(model)  # Raised, so the reader keeps the update and tries again later.
+    assert len(model.prompts) == 1
 
 
 async def test_the_built_in_scenario_is_scored_against_its_known_answers() -> None:
@@ -158,3 +250,28 @@ def test_eval_needs_a_connected_model(
     monkeypatch.setenv("HYGIENEBOT_DATA_DIR", str(tmp_path / "data"))
     assert cli.main(["eval"]) == 1
     assert "No usable model is connected" in capsys.readouterr().out
+
+
+def test_eval_names_each_update_it_could_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The real client, over a real local connection, to a server whose answers never fit."""
+
+    def unusable(method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        if (method, path) == ("POST", "/api/chat"):
+            return 200, json.dumps(reply_for('{"claims": "none"}')).encode()
+        return stub_model_server(method, path, body)
+
+    monkeypatch.setenv("HYGIENEBOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(env_name("llm", "model"), MODEL)
+    with serving(unusable) as address:
+        monkeypatch.setenv(env_name("llm", "base_url"), address)
+        code = cli.main(["eval", "--scenario", "standup-done-not-moved"])
+
+    out = capsys.readouterr().out
+    assert "standup-done-not-moved: 0 of 2 expected proposals found" in out
+    assert (
+        "  NOT READ: the update from priya. The model was asked twice, and both times "
+        "1 field(s) did not match Extraction."
+    ) in out
+    assert code == 1

@@ -135,7 +135,7 @@ def test_connect_saves_a_local_model_and_checks_it(
     data_dir: Path, terminal: Terminal, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with serving(stub_model_server) as address:
-        terminal.visible = ["", MODEL, address]  # Provider left at its default.
+        terminal.visible = ["", MODEL, address, ""]  # Provider and context left at their defaults.
         terminal.hidden = [""]  # No key for a local model.
         assert cli.main(["connect", "llm"]) == 0
         out = capsys.readouterr().out
@@ -143,6 +143,7 @@ def test_connect_saves_a_local_model_and_checks_it(
     assert "Connect Language model" in out
     assert f"[OK]      Language model: {MODEL} on Ollama returned valid structured output." in out
     assert "Provider [ollama]: " in terminal.asked[0]
+    assert "Context size (optional): " in terminal.asked[3]
     assert "Enter to skip" in terminal.asked_hidden[0]
 
     runtime = open_runtime(Settings(data_dir=data_dir), env={})
@@ -158,7 +159,7 @@ def test_connect_saves_a_local_model_and_checks_it(
 def test_connect_refuses_settings_that_cannot_work(
     data_dir: Path, terminal: Terminal, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    terminal.visible = ["", "", ""]  # No model named.
+    terminal.visible = ["", "", "", ""]  # No model named.
     terminal.hidden = [""]
     assert cli.main(["connect", "llm"]) == 1
     out = capsys.readouterr().out
@@ -171,7 +172,7 @@ def test_the_environment_wins_over_what_was_saved(
     data_dir: Path, terminal: Terminal, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with serving(stub_model_server) as address:
-        terminal.visible = ["", MODEL, address]
+        terminal.visible = ["", MODEL, address, "16384"]
         terminal.hidden = [""]
         assert cli.main(["connect", "llm"]) == 0
     capsys.readouterr()
@@ -183,6 +184,7 @@ def test_the_environment_wins_over_what_was_saved(
         assert isinstance(model, OllamaModel)
         assert model.model == "another-model:1b"
         assert model.base_url == address  # Still from what was saved.
+        assert model.context_tokens == 16384  # So is this.
     finally:
         runtime.close()
 

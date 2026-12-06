@@ -32,6 +32,13 @@ class ModelOutputError(PortError):
     """The model did not return output that matches the requested schema."""
 
 
+class PromptTooLongError(PortError):
+    """The prompt would not fit in the model's context with room left for the reply.
+
+    It was not sent. Asking again with the same prompt would fail the same way.
+    """
+
+
 # --- chat -------------------------------------------------------------------
 
 

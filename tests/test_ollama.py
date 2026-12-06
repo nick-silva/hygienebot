@@ -22,12 +22,19 @@ from hygienebot.connectors.factory import (
     on_this_machine,
     settings_from_env,
 )
-from hygienebot.connectors.ollama import DEFAULT_BASE_URL, OllamaModel, canonical
+from hygienebot.connectors.ollama import (
+    DEFAULT_BASE_URL,
+    TEMPLATE_TOKENS,
+    OllamaModel,
+    canonical,
+    estimate_tokens,
+    without_thinking,
+)
 from hygienebot.connectors.probes import PROBE_PROMPT, ModelProbe, probe_model
 from hygienebot.connectors.registry import default_registry
 from hygienebot.connectors.specs import LLM_SPEC
 from hygienebot.gpuguard import GUARD_FILE_ENV, GUARDED_RUN_ENV
-from hygienebot.ports import ModelOutputError, PortError
+from hygienebot.ports import ModelOutputError, PortError, PromptTooLongError
 from hygienebot.runtime import open_runtime
 from tests.webstub import closed_address, serving
 
@@ -125,7 +132,8 @@ async def test_a_call_sends_the_schema_and_returns_a_validated_answer() -> None:
     assert payload["model"] == MODEL
     assert payload["format"] == Verdict.model_json_schema()
     assert payload["stream"] is False
-    assert payload["options"] == {"temperature": 0}
+    # The context is never left to the server, whose default may be smaller than the prompt.
+    assert payload["options"] == {"temperature": 0, "num_ctx": 8192, "num_predict": 4096}
     system, user = payload["messages"]
     assert system["role"] == "system"
     assert '"answer"' in system["content"]
@@ -159,6 +167,101 @@ async def test_an_answer_that_does_not_fit_is_refused(reply: object, problem: st
     server = Server()
     server.chat = lambda _payload: httpx2.Response(200, json=reply)
     with pytest.raises(ModelOutputError, match=problem):
+        await server.model().complete("anything", Verdict)
+
+
+@pytest.mark.parametrize(("context", "reply"), [(4096, 2048), (8192, 4096), (32768, 4096)])
+async def test_the_reply_gets_half_the_context_up_to_a_limit(context: int, reply: int) -> None:
+    server = Server()
+    model = server.model(context_tokens=context)
+    await model.complete("anything", Verdict)
+    options = server.requests[0][2]["options"]
+    assert (options["num_ctx"], options["num_predict"]) == (context, reply)
+
+
+def test_the_size_of_a_prompt_is_guessed_from_its_bytes_and_errs_high() -> None:
+    assert estimate_tokens() == TEMPLATE_TOKENS
+    assert estimate_tokens("abc") == TEMPLATE_TOKENS + 1
+    assert estimate_tokens("abcd", "ef") == TEMPLATE_TOKENS + 2
+    assert estimate_tokens("名前") == TEMPLATE_TOKENS + 2  # Three bytes each.
+    # English runs nearer four bytes to a token, so the guess is above the real count.
+    sentence = "Finished the retry logic, ATL-12 is done and merged."
+    assert estimate_tokens(sentence) - TEMPLATE_TOKENS > len(sentence) / 4
+
+
+async def test_a_prompt_that_might_not_fit_is_not_sent() -> None:
+    server = Server()
+    model = server.model()
+
+    with pytest.raises(PromptTooLongError) as caught:
+        await model.complete("x" * 13_000, Verdict)
+
+    assert server.requests == []  # Nothing reached the server, so nothing was cut short there.
+    assert "The prompt comes to about 4," in str(caught.value)
+    assert "context of 8,192 tokens has room for 4,096 once 4,096 are kept for the reply" in str(
+        caught.value
+    )
+    assert caught.value.fix is not None
+    assert "HYGIENEBOT_LLM_CONTEXT_TOKENS" in caught.value.fix
+
+    # The same number of characters fits when each is one byte, and does not when each is three.
+    await model.complete("x" * 4_100, Verdict)
+    with pytest.raises(PromptTooLongError):
+        await model.complete("名" * 4_100, Verdict)
+    # A larger context makes room.
+    await server.model(context_tokens=16384).complete("x" * 13_000, Verdict)
+
+
+async def test_a_reply_cut_off_while_the_model_reasons_says_so() -> None:
+    server = Server()
+    reasoning = {"role": "assistant", "content": "", "thinking": "Let me think. " * 900}
+    server.chat = lambda _payload: httpx2.Response(
+        200, json=reply_for("", done_reason="length", eval_count=4096, message=reasoning)
+    )
+    # Not "empty": the model ran out of room before it reached the answer.
+    with pytest.raises(ModelOutputError, match="cut off at 4,096 tokens, reasoning included"):
+        await server.model().complete("anything", Verdict)
+
+
+async def test_a_reply_that_filled_the_context_is_not_used() -> None:
+    server = Server()
+    server.chat = lambda _payload: httpx2.Response(
+        200, json=reply_for(GOOD, prompt_eval_count=6_000, eval_count=2_192)
+    )
+    with pytest.raises(PromptTooLongError, match="filled the model's context of 8,192") as caught:
+        await server.model().complete("anything", Verdict)
+    assert caught.value.fix is not None
+    assert "larger context" in caught.value.fix
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"<think>\nThe update says the sum is wanted. {{not json}}\n</think>\n\n{GOOD}",
+        f"The template opened the thinking, so only its end shows.</think>{GOOD}",
+        GOOD,
+    ],
+)
+async def test_thinking_left_in_front_of_the_answer_is_skipped(content: str) -> None:
+    server = Server()
+    server.chat = lambda _payload: httpx2.Response(200, json=reply_for(content))
+    assert await server.model().complete("anything", Verdict) == Verdict(answer=4, status="ready")
+    assert without_thinking(content).strip().startswith("{")
+
+
+async def test_thinking_passed_apart_from_the_answer_is_never_read() -> None:
+    server = Server()
+    thinking = '{"answer": 5, "status": "guessing"}'
+    server.chat = lambda _payload: httpx2.Response(
+        200,
+        json=reply_for(GOOD, message={"role": "assistant", "content": GOOD, "thinking": thinking}),
+    )
+    assert (await server.model().complete("anything", Verdict)).answer == 4
+
+    server.chat = lambda _payload: httpx2.Response(
+        200, json=reply_for("", message={"role": "assistant", "content": "", "thinking": thinking})
+    )
+    with pytest.raises(ModelOutputError, match="empty"):
         await server.model().complete("anything", Verdict)
 
 
@@ -233,7 +336,7 @@ async def test_a_healthy_model_says_how_fast_it_is_and_where_it_runs() -> None:
     assert health.status is HealthStatus.OK
     assert health.summary == (
         f"{MODEL} on Ollama returned valid structured output. "
-        "It took 9 seconds. The model is entirely on the GPU."
+        "It took 9 seconds. The model is entirely on the GPU, with a context of 8,192 tokens."
     )
     assert server.paths() == ["/api/tags", "/api/chat", "/api/ps"]
     assert server.requests[1][2]["messages"][1]["content"] == PROBE_PROMPT
@@ -248,7 +351,10 @@ async def test_the_check_mentions_loading_time_and_a_model_that_spills_off_the_g
     health = await server.model().check()
     assert health.status is HealthStatus.OK
     assert "It took 84 seconds, 36 of them loading the model." in health.summary
-    assert "Only 62% of the model is on the GPU, so replies will be slow." in health.summary
+    assert (
+        "Only 62% of the model is on the GPU, with a context of 8,192 tokens, so replies will "
+        "be slow. A smaller context or a smaller model would fit better."
+    ) in health.summary
 
     server.on_gpu = 0
     health = await server.model().check()
@@ -339,7 +445,25 @@ def test_a_local_model_is_built_from_two_settings() -> None:
     assert isinstance(model, OllamaModel)
     assert model.model == MODEL
     assert model.base_url == DEFAULT_BASE_URL
+    assert (model.context_tokens, model.reply_tokens) == (8192, 4096)
     assert model._gate is None  # No guard file on this machine, so nothing to check.
+
+
+async def test_the_context_size_is_a_setting_with_a_floor() -> None:
+    assert env_name("llm", "context_tokens") == "HYGIENEBOT_LLM_CONTEXT_TOKENS"
+    built = connectors_from_env(default_registry(), llm_env(model=MODEL, context_tokens="16384"))
+    model = built["llm"]
+    assert isinstance(model, OllamaModel)
+    assert (model.context_tokens, model.reply_tokens) == (16384, 4096)
+
+    (connector,) = connectors_from_env(
+        default_registry(), llm_env(model=MODEL, context_tokens="2048")
+    ).values()
+    assert isinstance(connector, Misconfigured)
+    health = await connector.check()
+    assert "context_tokens: Input should be greater than or equal to 4096" in health.summary
+    assert health.fix is not None
+    assert "HYGIENEBOT_LLM_CONTEXT_TOKENS" in health.fix
 
 
 async def test_settings_that_cannot_work_say_why() -> None:
@@ -479,7 +603,7 @@ def test_doctor_checks_a_real_connection_to_a_model_server(
     assert "HTTP Request" not in captured.err
     assert "127.0.0.1" not in out + captured.err
     assert f"[OK]      Language model (required): {MODEL} on Ollama returned valid" in out
-    assert "The model is entirely on the GPU." in out
+    assert "The model is entirely on the GPU, with a context of 8,192 tokens." in out
     assert "[MISSING] Slack (required)" in out
     assert code == 1  # Slack and Jira are still missing.
 

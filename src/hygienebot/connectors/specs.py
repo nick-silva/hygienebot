@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hygienebot.connectors.base import Capability, Category, ConnectorSpec, SecretField
+from hygienebot.connectors.ollama import DEFAULT_CONTEXT_TOKENS, SMALLEST_CONTEXT_TOKENS
 
 
 class SlackConfig(BaseModel):
@@ -56,6 +57,15 @@ class LlmConfig(BaseModel):
         default=None,
         title="Address",
         description="Only for local or OpenAI-compatible endpoints.",
+    )
+    context_tokens: int | None = Field(
+        default=None,
+        ge=SMALLEST_CONTEXT_TOKENS,
+        title="Context size",
+        description=(
+            "Only for a local model through Ollama: how many tokens one call may hold, "
+            f"prompt and reply together. Empty means {DEFAULT_CONTEXT_TOKENS}."
+        ),
     )
 
     @field_validator("base_url")

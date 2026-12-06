@@ -21,6 +21,7 @@ from hygienebot.ports import (
     ChatMember,
     ModelPort,
     PortError,
+    PromptTooLongError,
     SentMessage,
     TrackerIssue,
     TrackerProject,
@@ -109,6 +110,10 @@ class World:
         update = prompt.split("-----")[1]
         if "poison" in update:
             raise PortError("The model choked.")
+        if "gibberish" in update:
+            return {"claims": "none"}
+        if "a long story" in update:
+            raise PromptTooLongError("The prompt is too long.", "Give the model a larger context.")
         return {
             "claims": [
                 {
@@ -439,6 +444,50 @@ async def test_one_update_that_cannot_be_read_does_not_hold_up_the_others(
     assert [sent.to_user_id for sent in world.chat.outbox] == ["sam"]
     assert world.kept() == [("poison, and ATL-12 is done.", "waiting"), ("ATL-20 is done.", "read")]
     assert "Held up. The model choked." in world.lines
+
+
+async def test_an_update_the_model_cannot_answer_is_dropped_and_said_so(
+    world: World, clock: FixedClock
+) -> None:
+    world.say("priya", "gibberish about ATL-12.")
+    clock.advance(minutes(1))
+    world.say("sam", "ATL-20 is done.")
+    clock.advance(minutes(6))
+    await world.tick()
+
+    # Priya's update was asked about twice, then dropped. Sam's was read as usual.
+    assert [sent.to_user_id for sent in world.chat.outbox] == ["sam"]
+    retried = [prompt for prompt in world.model.prompts if "could not be used" in prompt]
+    assert len(world.model.prompts) == 3
+    assert len(retried) == 1
+    assert "gibberish" in retried[0]
+    assert world.said("Not read.") == [
+        "Not read. The model was asked twice, and both times 1 field(s) did not match Extraction."
+    ]
+    assert not world.said("Nothing to ask about")  # Dropped is not the same as nothing found.
+    assert not world.said("Held up.")
+    assert world.kept() == [("gibberish about ATL-12.", "read"), ("ATL-20 is done.", "read")]
+
+    clock.advance(minutes(30))
+    await world.tick()
+    assert len(world.model.prompts) == 3  # A dropped update is not read again.
+
+
+async def test_an_update_too_long_for_the_model_is_dropped_with_the_fix(
+    world: World, clock: FixedClock
+) -> None:
+    world.say("priya", "ATL-12 is done, and here is a long story about it.")
+    clock.advance(minutes(6))
+    await world.tick()
+
+    assert len(world.model.prompts) == 1  # The same prompt would not fit a second time either.
+    assert world.lines[-2:] == [
+        "Not read. The prompt is too long.",
+        "Fix: Give the model a larger context.",
+    ]
+    assert world.chat.outbox == []
+    assert not world.said("Held up.")
+    assert world.kept() == [("ATL-12 is done, and here is a long story about it.", "read")]
 
 
 async def test_a_question_that_could_not_be_sent_is_sent_later(

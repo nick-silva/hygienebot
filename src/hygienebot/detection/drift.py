@@ -16,7 +16,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from hygienebot.ports import ModelOutputError, ModelPort, PortError, TrackerIssue, TrackerPort
+from hygienebot.detection.asking import ask
+from hygienebot.ports import (
+    ModelOutputError,
+    ModelPort,
+    PortError,
+    PromptTooLongError,
+    TrackerIssue,
+    TrackerPort,
+)
 
 ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b")
 RANK = {"low": 0, "medium": 1, "high": 2}
@@ -106,8 +114,14 @@ async def detect_status_drift(
     chat_id: Callable[[str], str] = lambda tracker_id: tracker_id,
     owner_id: str | None = None,
     threshold: Literal["low", "medium", "high"] = "medium",
+    on_dropped: Callable[[Statement, PortError], None] | None = None,
 ) -> list[Proposal]:
-    """Read each update against the speaker's tickets and return the status changes to ask about."""
+    """Read each update against the speaker's tickets and return the status changes to ask about.
+
+    An update whose prompt would not fit the model, or whose answer could not be
+    used even at the second try, is dropped and passed to `on_dropped` with the
+    reason. The other updates are still read.
+    """
     proposals: dict[tuple[str, str], Proposal] = {}
     for statement in statements:
         # Candidates: the speaker's own tickets, and any ticket named outright.
@@ -127,9 +141,12 @@ async def detect_status_drift(
             continue
         offered = [(issue, await tracker.transitions(issue.key)) for issue in candidates.values()]
         try:
-            extraction = await model.complete(build_prompt(statement, offered), Extraction)
-        except ModelOutputError:
-            continue  # An answer that cannot be used is dropped, never guessed at.
+            extraction = await ask(model, build_prompt(statement, offered), Extraction)
+        except (ModelOutputError, PromptTooLongError) as error:
+            # An answer that cannot be used is dropped, never guessed at.
+            if on_dropped is not None:
+                on_dropped(statement, error)
+            continue
 
         allowed_by_key = {issue.key: (issue, allowed) for issue, allowed in offered}
         said = _squash(statement.text)

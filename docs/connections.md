@@ -16,7 +16,7 @@ The [roadmap](roadmap.md) shows the order.
 
 **From the environment.** Every setting and secret can also be an environment variable named `HYGIENEBOT_<CONNECTION>_<NAME>`. This suits containers and automated setups. A variable wins over a saved value.
 
-A setup wizard in the browser is planned for later in milestone M0. It will save the same things in the same place.
+A setup wizard in the browser is planned for milestone M2. It will save the same things in the same place.
 
 ## A local model
 
@@ -27,6 +27,7 @@ You need Ollama running, and a model pulled into it.
 | `HYGIENEBOT_LLM_MODEL` | The model's name, as the model server lists it | None. Setting it is what connects the model. |
 | `HYGIENEBOT_LLM_BASE_URL` | The address of the model server | `http://127.0.0.1:11434` |
 | `HYGIENEBOT_LLM_PROVIDER` | `ollama` for a local model. See below for the others | `ollama` |
+| `HYGIENEBOT_LLM_CONTEXT_TOKENS` | How many tokens one call may hold, prompt and reply together. At least 4096. See [How much one call can hold](#how-much-one-call-can-hold) | `8192` |
 
 Either run `uv run hygienebot connect llm` and answer its questions, or set the variables and ask the bot to check. In bash:
 
@@ -45,7 +46,7 @@ uv run hygienebot doctor
 A model that works reports like this:
 
 ```text
-  [OK]      Language model (required): llama3.2 on Ollama returned valid structured output. It took 11 seconds, 6 of them loading the model. The model is entirely on the GPU.
+  [OK]      Language model (required): llama3.2 on Ollama returned valid structured output. It took 11 seconds, 6 of them loading the model. The model is entirely on the GPU, with a context of 8,192 tokens.
 ```
 
 `doctor` still ends with "at least one required connection needs attention" and exit code 1, until Slack and Jira are connected too.
@@ -57,9 +58,19 @@ The first run creates the bot's data directory. See [Security and keys](security
 1. **Asks the GPU guard**, if this machine has one. See the next section.
 2. **Reaches the model server** and reads its list of installed models.
 3. **Makes one small call** that must come back in a fixed structure: two named fields with the right types. The bot's real work depends on this ability, so a model that cannot do it fails the check.
-4. **Reports the speed**, and how much of the model is on the GPU. A model that does not fit on the graphics card spills onto the processor and answers many times slower. That is the usual cause of a slow local model.
+4. **Reports the speed**, and how much of the model is on the GPU at the context size in use. A model that does not fit on the graphics card spills onto the processor and answers many times slower. That is the usual cause of a slow local model.
 
-The connector uses Ollama's own interface and passes the required structure as a JSON schema, which the server enforces while the model writes. Some local models write out their reasoning before they answer. The connector ignores that text, but those models take longer for the same answer.
+The connector uses Ollama's own interface and passes the required structure as a JSON schema, which the server enforces while the model writes. Some local models write out their reasoning before they answer. The connector never reads that text as the answer, whether the server passes it apart or leaves it in front of the answer. Those models take longer for the same answer, and their reasoning counts as part of the reply.
+
+### How much one call can hold
+
+The model reads the prompt and writes its reply in one space of a fixed size, its context. The bot sets that size on every call, 8,192 tokens unless `HYGIENEBOT_LLM_CONTEXT_TOKENS` or `hygienebot connect llm` says otherwise. It never leaves the size to the model server, whose default can be smaller than the prompt. A server given too long a prompt drops part of it without saying so, and the model then answers without some of its instructions or some of the tickets.
+
+- **Half of the context is kept for the reply**, up to 4,096 tokens, reasoning included. A reply that runs out of room is cut off, and counts as an answer that could not be used.
+- **A prompt that might not fit is not sent.** The bot guesses the prompt's size before each call, on the high side, because the exact count depends on each model's own way of splitting text. The update is then not read, and the bot says so, with the fix.
+- **The server's own count is checked afterwards.** If the prompt and the reply filled the context, the answer is not used.
+
+A larger context takes more of the graphics card's memory. After changing the size, run `hygienebot doctor` to see how much of the model is still on the GPU.
 
 ### When the check fails
 

@@ -3,12 +3,17 @@
 The native interface is used, not the OpenAI-compatible one. It takes a JSON
 schema that the server enforces while the model writes, and it reports how
 long a reply took and how much of the model sits on the GPU.
+
+Every call sets the size of the model's context itself. Left to the server, the
+context can be smaller than the prompt, and the server then drops part of the
+prompt without saying so. A prompt that might not fit is not sent at all.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import math
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -17,7 +22,7 @@ from pydantic import ValidationError
 
 from hygienebot.connectors.base import Health, HealthStatus
 from hygienebot.connectors.probes import probe_model
-from hygienebot.ports import ModelOutputError, PortError, SchemaT
+from hygienebot.ports import ModelOutputError, PortError, PromptTooLongError, SchemaT
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 CONNECT_SECONDS = 5.0
@@ -25,8 +30,26 @@ LOOKUP_SECONDS = 15.0
 # Generous on purpose: the first call also loads the model from disk.
 ANSWER_SECONDS = 600.0
 
+# The context holds the prompt and the reply together. The reply gets half of
+# it, up to REPLY_TOKENS, and a model's reasoning counts as part of the reply.
+DEFAULT_CONTEXT_TOKENS = 8192
+SMALLEST_CONTEXT_TOKENS = 4096
+REPLY_TOKENS = 4096
+# Tokenizers differ by model and none ships with the bot, so the size of a
+# prompt is guessed from its UTF-8 bytes. English prose runs nearer four bytes
+# to a token, so three errs on the high side.
+BYTES_PER_TOKEN = 3
+# Room for what a chat template adds around the messages.
+TEMPLATE_TOKENS = 32
+
 SCHEMA_NOTE = "Reply with one JSON object that matches this JSON schema, and nothing else:\n"
 CHECK_ADDRESS = "Start Ollama, or correct the address of the model server."
+CONTEXT_FIX = (
+    "Give the model a larger context with HYGIENEBOT_LLM_CONTEXT_TOKENS or "
+    "`hygienebot connect llm`, if the GPU has room for it. `hygienebot doctor` then "
+    "shows how much of the model is still on the GPU."
+)
+THINKING_ENDS = "</think>"
 
 
 class Gate(Protocol):
@@ -63,6 +86,25 @@ def _number(value: object) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
+def estimate_tokens(*texts: str) -> int:
+    """How many tokens these texts take as one call's messages, guessed on the high side."""
+    size = sum(len(text.encode("utf-8")) for text in texts)
+    return TEMPLATE_TOKENS + math.ceil(size / BYTES_PER_TOKEN)
+
+
+def without_thinking(content: str) -> str:
+    """The answer alone, when a server leaves a reasoning model's thinking in front of it.
+
+    Ollama passes thinking apart from the answer, and it is never read. Older
+    versions, and some other servers, put it first in the reply, between
+    <think> and </think>, or with only the closing tag when the template
+    opened it. An answer that starts as a JSON object is left as it is.
+    """
+    if content.lstrip().startswith("{") or THINKING_ENDS not in content:
+        return content
+    return content.split(THINKING_ENDS, 1)[1]
+
+
 class OllamaModel:
     def __init__(
         self,
@@ -72,10 +114,13 @@ class OllamaModel:
         gate: Gate | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
         answer_seconds: float = ANSWER_SECONDS,
+        context_tokens: int = DEFAULT_CONTEXT_TOKENS,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.label = f"{model} on Ollama"
+        self.context_tokens = context_tokens
+        self.reply_tokens = min(REPLY_TOKENS, context_tokens // 2)
         self.last_call: CallStats | None = None
         self._gate = gate
         self._transport = transport
@@ -87,6 +132,8 @@ class OllamaModel:
         if self._gate is not None:
             await asyncio.to_thread(self._gate.check)
         json_schema = schema.model_json_schema()
+        system = SCHEMA_NOTE + json.dumps(json_schema)
+        self._make_room(system, prompt)
         reply = await self._call(
             "POST",
             "/api/chat",
@@ -94,35 +141,63 @@ class OllamaModel:
             payload={
                 "model": self.model,
                 "messages": [
-                    {"role": "system", "content": SCHEMA_NOTE + json.dumps(json_schema)},
+                    {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
                 # The server holds the model to this schema as it writes.
                 "format": json_schema,
                 "stream": False,
-                "options": {"temperature": 0},
+                "options": {
+                    "temperature": 0,
+                    "num_ctx": self.context_tokens,
+                    "num_predict": self.reply_tokens,
+                },
             },
         )
         if not isinstance(reply, dict):
             raise ModelOutputError("the model server's reply was not in the expected form")
-        message = reply.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str) or not content.strip():
-            raise ModelOutputError("the reply was empty")
-        if reply.get("done_reason") == "length":
-            raise ModelOutputError("the reply was cut off before it was complete")
-        self.last_call = CallStats(
+        stats = self.last_call = CallStats(
             seconds=_number(reply.get("total_duration")) / 1e9,
             loading_seconds=_number(reply.get("load_duration")) / 1e9,
             prompt_tokens=int(_number(reply.get("prompt_eval_count"))),
             reply_tokens=int(_number(reply.get("eval_count"))),
         )
+        if reply.get("done_reason") == "length":
+            # Checked before the answer: a model still reasoning at the limit has none yet.
+            raise ModelOutputError(
+                f"the reply was cut off at {self.reply_tokens:,} tokens, reasoning included"
+            )
+        if stats.prompt_tokens + stats.reply_tokens >= self.context_tokens:
+            # The guess at the prompt's size was too low. Asking again would not help.
+            raise PromptTooLongError(
+                f"The prompt and the reply filled the model's context of "
+                f"{self.context_tokens:,} tokens, so the server may have dropped part of "
+                "the prompt. The answer was not used.",
+                CONTEXT_FIX,
+            )
+        message = reply.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        answer = without_thinking(content) if isinstance(content, str) else ""
+        if not answer.strip():
+            raise ModelOutputError("the reply was empty")
         try:
-            return schema.model_validate_json(content)
+            return schema.model_validate_json(answer)
         except ValidationError as error:
             raise ModelOutputError(
                 f"{error.error_count()} field(s) did not match {schema.__name__}"
             ) from error
+
+    def _make_room(self, *texts: str) -> None:
+        """Refuse a prompt that might not fit, rather than let the server cut it short."""
+        needed = estimate_tokens(*texts)
+        room = self.context_tokens - self.reply_tokens
+        if needed > room:
+            raise PromptTooLongError(
+                f"The prompt comes to about {needed:,} tokens, and the model's context of "
+                f"{self.context_tokens:,} tokens has room for {room:,} once "
+                f"{self.reply_tokens:,} are kept for the reply. It was not sent.",
+                CONTEXT_FIX,
+            )
 
     # --- the health check ------------------------------------------------------
 
@@ -180,12 +255,17 @@ class OllamaModel:
             size, on_gpu = _number(entry.get("size")), _number(entry.get("size_vram"))
             if size <= 0:
                 return ""
+            # How much fits on the GPU depends on the context, so the report names it.
+            context = f"with a context of {self.context_tokens:,} tokens"
             if on_gpu >= size:
-                return " The model is entirely on the GPU."
+                return f" The model is entirely on the GPU, {context}."
             if on_gpu <= 0:
                 return " The model is running on the processor only, so replies will be slow."
             share = round(100 * on_gpu / size)
-            return f" Only {share}% of the model is on the GPU, so replies will be slow."
+            return (
+                f" Only {share}% of the model is on the GPU, {context}, so replies will be "
+                "slow. A smaller context or a smaller model would fit better."
+            )
         return ""
 
     # --- internals -------------------------------------------------------------

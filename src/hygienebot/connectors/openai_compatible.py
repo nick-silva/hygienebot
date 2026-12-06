@@ -17,7 +17,13 @@ import httpx2
 from pydantic import BaseModel, ValidationError
 
 from hygienebot.connectors.base import Health
-from hygienebot.connectors.ollama import ANSWER_SECONDS, CONNECT_SECONDS, SCHEMA_NOTE, Gate
+from hygienebot.connectors.ollama import (
+    ANSWER_SECONDS,
+    CONNECT_SECONDS,
+    SCHEMA_NOTE,
+    Gate,
+    without_thinking,
+)
 from hygienebot.connectors.probes import probe_model
 from hygienebot.ports import ModelOutputError, PortError, SchemaT
 from hygienebot.redaction import redact
@@ -123,13 +129,15 @@ class OpenAICompatibleModel:
             raise ModelOutputError("the provider's reply was not in the expected form")
         if message.get("refusal"):
             raise ModelOutputError("the model declined to answer")
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise ModelOutputError("the reply was empty")
         if isinstance(choice, dict) and choice.get("finish_reason") == "length":
+            # Checked before the answer: a model still reasoning at the limit has none yet.
             raise ModelOutputError("the reply was cut off before it was complete")
+        content = message.get("content")
+        answer = without_thinking(content) if isinstance(content, str) else ""
+        if not answer.strip():
+            raise ModelOutputError("the reply was empty")
         try:
-            return schema.model_validate_json(content)
+            return schema.model_validate_json(answer)
         except ValidationError as error:
             raise ModelOutputError(
                 f"{error.error_count()} field(s) did not match {schema.__name__}"

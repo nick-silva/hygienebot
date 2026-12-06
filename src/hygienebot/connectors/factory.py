@@ -19,7 +19,12 @@ from hygienebot.config import ENV_PREFIX, ConfigError
 from hygienebot.connectors.anthropic_model import AnthropicModel
 from hygienebot.connectors.base import Connector, ConnectorSpec, Health
 from hygienebot.connectors.jira import JiraTracker
-from hygienebot.connectors.ollama import DEFAULT_BASE_URL, Gate, OllamaModel
+from hygienebot.connectors.ollama import (
+    DEFAULT_BASE_URL,
+    DEFAULT_CONTEXT_TOKENS,
+    Gate,
+    OllamaModel,
+)
 from hygienebot.connectors.openai_compatible import OPENAI_BASE_URL, OpenAICompatibleModel
 from hygienebot.connectors.registry import ConnectorRegistry
 from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
@@ -152,7 +157,8 @@ def build_model(config: BaseModel, secrets: Secrets, env: Env) -> Connector:
         # A guard file that cannot be read must stop local calls, not wave them through.
         return Misconfigured(str(error), GUARD_FILE_FIX)
     if config.provider == "ollama":
-        return OllamaModel(config.model, base_url=address, gate=gate)
+        context = config.context_tokens or DEFAULT_CONTEXT_TOKENS
+        return OllamaModel(config.model, base_url=address, gate=gate, context_tokens=context)
     provider = HOSTED.get(config.provider, ("an OpenAI-compatible endpoint", ""))[0]
     return OpenAICompatibleModel(
         config.model, base_url=address, api_key=key, provider=provider, gate=gate

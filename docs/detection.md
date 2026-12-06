@@ -33,8 +33,8 @@ Someone says a ticket is done, or that they have started it, and the ticket has 
 
 For each standup update the bot does this:
 
-1. **Collects the tickets worth asking about.** They are the speaker's own tickets in the team's project, and any ticket the update names by key. If there are none, the model is not called.
-2. **Asks the model one question.** It gets the update and those tickets, each with its current status and the statuses its workflow allows next. It answers with a list: which ticket, which status the words imply, the exact words, and how sure it is.
+1. **Collects the tickets worth asking about.** They are the speaker's own tickets in the team's project, closed ones included, and any ticket the update names by key. If there are none, the model is not called.
+2. **Asks the model one question.** It gets the update and those tickets, each with its current status and the statuses its workflow allows next. It answers with a list: which ticket, which status the words imply, the exact words, and how sure it is. An answer that does not come back in that form is asked for once more, with a note that says what was wrong. If the second answer cannot be used either, or the update and its tickets are too long for the model's [context](connections.md#how-much-one-call-can-hold), the update is dropped and the bot says why. It is not read again.
 3. **Checks every answer in code.** An answer is dropped unless all of these hold:
    - the ticket was one of those offered;
    - the quoted words really are in the update;
@@ -92,7 +92,7 @@ Precision 100% (2 of 2 proposals were right)
 Recall 100% (2 of 2 expected proposals were found)
 ```
 
-Precision is the share of proposals that were right. Recall is the share of expected proposals that were found. The command exits with 0 only when nothing was missed and nothing was wrong.
+Precision is the share of proposals that were right. Recall is the share of expected proposals that were found. An update whose answer could not be used, even at the second try, is listed as `NOT READ` with the reason. The command exits with 0 only when nothing was missed, nothing was wrong and every update was read.
 
 With a local model on a machine that shares its graphics card, run it through the [GPU guard](gpu-guard.md): `uv run hygienebot gpu run -- uv run hygienebot eval`.
 

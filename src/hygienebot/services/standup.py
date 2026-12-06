@@ -140,7 +140,9 @@ class StandupReader:
 
         Returns how many proposals were new. PortError means the tracker or the
         model could not be asked. Nothing is stored in that case, so the same
-        update can be read again later.
+        update can be read again later. An update too long for the model, or
+        one it cannot answer usably even at a second try, is dropped with a
+        word about why.
         """
         if not self._team.knows(speaker):
             self._report(f"{speaker} is not on the team list, so there is nothing to compare.")
@@ -151,6 +153,7 @@ class StandupReader:
                 "Run `hygienebot connect llm`, then start the bot again.",
             )
         team = self._team
+        dropped: list[PortError] = []
         found = await detect_status_drift(
             [Statement(author_id=speaker, text=text)],
             self._tracker,
@@ -159,7 +162,11 @@ class StandupReader:
             tracker_id=team.tracker_id,
             chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
             owner_id=team.owner_chat_id,
+            on_dropped=lambda _statement, error: dropped.append(error),
         )
+        if dropped:
+            self._not_read(dropped[0])
+            return 0
         if not found:
             self._report(
                 "Nothing to ask about: the update matches Jira, or says nothing about a ticket."
@@ -286,6 +293,12 @@ class StandupReader:
                 f"{MAX_AGE.days} days to be read."
             )
         self._capture.purge(now - KEEP_TEXT)
+
+    def _not_read(self, error: PortError) -> None:
+        """Say why an update was dropped. It is not tried again."""
+        self._report(f"Not read. {error}")
+        if error.fix:
+            self._report(f"Fix: {error.fix}")
 
     def _held_up(self, error: PortError, now: datetime) -> None:
         self._retry_at = now + RETRY_AFTER[min(self._failures, len(RETRY_AFTER) - 1)]
