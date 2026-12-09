@@ -76,6 +76,8 @@ class FakeSlack:
         if method == "chat.update":
             changed = {"ok": True, "channel": arguments.get("channel"), "ts": arguments.get("ts")}
             return self._reply(changed)
+        if method == "views.open":
+            return self._reply({"ok": True, "view": {"id": "V00000000"}})
         if method == "apps.connections.open":
             return self._reply({"ok": True, "url": "wss://example.com/link"})
         return self._reply({"ok": False, "error": "unknown_method"})

@@ -30,6 +30,7 @@ from hygienebot.ports import (
     ChannelEvent,
     ChannelMessage,
     ChatAction,
+    ChatForm,
     ChatIdentity,
     MessagePart,
     PortError,
@@ -99,6 +100,11 @@ MESSAGE_ERRORS: dict[str, tuple[str, str]] = {
     "channel_not_found": ("Slack could not open a conversation with that member.", MEMBER_ID_HELP),
 }
 
+FORM_ERRORS: dict[str, tuple[str, str]] = {
+    "expired_trigger_id": ("The press came too long ago to show a form for it.", "Press again."),
+    "invalid_trigger_id": ("The press came too long ago to show a form for it.", "Press again."),
+}
+
 HISTORY_ERRORS: dict[str, tuple[str, str]] = {
     "not_in_channel": ("The bot is not in the standup channel.", INVITE_THE_BOT),
     "channel_not_found": (
@@ -152,6 +158,53 @@ def message_blocks(text: str, parts: Sequence[MessagePart] = ()) -> list[dict[st
         if part.actions:
             blocks.append(_buttons(part.actions))
     return blocks
+
+
+NOTE_BLOCK = "note"
+NOTE_BOX = "written"
+
+
+def form_view(form: ChatForm) -> dict[str, Any]:
+    """A form as one of Slack's modal views. What is written in its box may be left empty."""
+    box: dict[str, Any] = {
+        "type": "input",
+        "block_id": NOTE_BLOCK,
+        "optional": True,
+        "label": {"type": "plain_text", "text": form.label},
+        "element": {
+            "type": "plain_text_input",
+            "action_id": NOTE_BOX,
+            "multiline": True,
+            "max_length": form.longest,
+        },
+    }
+    if form.hint:
+        box["hint"] = {"type": "plain_text", "text": form.hint}
+    return {
+        "type": "modal",
+        "callback_id": form.id,
+        "private_metadata": form.value,
+        "title": {"type": "plain_text", "text": form.title},
+        "submit": {"type": "plain_text", "text": form.submit},
+        "close": {"type": "plain_text", "text": "Cancel"},
+        "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": form.text}}, box],
+    }
+
+
+def form_sent(payload: dict[str, Any]) -> tuple[str, str, str, str] | None:
+    """A sent form's id, its value, who sent it and what they wrote. None for anything else."""
+    view, user = payload.get("view"), payload.get("user")
+    if not (isinstance(view, dict) and isinstance(user, dict)):
+        return None
+    form_id, value, user_id = view.get("callback_id"), view.get("private_metadata"), user.get("id")
+    if not (isinstance(form_id, str) and isinstance(value, str) and isinstance(user_id, str)):
+        return None
+    state = view.get("state")
+    blocks = state.get("values") if isinstance(state, dict) else None
+    block = blocks.get(NOTE_BLOCK) if isinstance(blocks, dict) else None
+    box = block.get(NOTE_BOX) if isinstance(block, dict) else None
+    words = box.get("value") if isinstance(box, dict) else None
+    return form_id, value, user_id, words if isinstance(words, str) else ""
 
 
 def ts_time(ts: object) -> datetime | None:
@@ -356,6 +409,13 @@ class SlackChat:
             BOT_TOKEN_ERRORS | MESSAGE_ERRORS,
         )
 
+    async def open_form(self, trigger: str, form: ChatForm) -> None:
+        view = form_view(form)
+        await self._ask(
+            lambda: self._client.views_open(trigger_id=trigger, view=view),
+            BOT_TOKEN_ERRORS | FORM_ERRORS,
+        )
+
     async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:
         errors = BOT_TOKEN_ERRORS | HISTORY_ERRORS
         found: dict[str, ChannelMessage] = {}
@@ -402,15 +462,18 @@ class SlackChat:
 
     def listen(
         self,
-        on_action: Callable[[str, str, str], None],
+        on_action: Callable[[str, str, str, str], None],
         on_event: Callable[[ChannelEvent], None] | None = None,
+        on_form: Callable[[str, str, str, str], None] | None = None,
     ) -> SocketModeClient:
         """Hold a Socket Mode connection open and pass on what arrives over it.
 
-        `on_action` gets a pressed button's id, its value and the member who
-        pressed it. `on_event` gets each thing that happens to a message a
-        person wrote in a channel. Slack is told at once that each one arrived,
-        before any work starts.
+        `on_action` gets a pressed button's id, its value, the member who
+        pressed it, and the trigger a form can be shown on. `on_event` gets
+        each thing that happens to a message a person wrote in a channel.
+        `on_form` gets a sent form's id, its value, the member who sent it and
+        what they wrote. Slack is told at once that each one arrived, before
+        any work starts. For a form, that closes it.
         """
 
         def on_request(client: Any, request: SocketModeRequest) -> None:
@@ -421,13 +484,24 @@ class SlackChat:
                 if happened is not None and on_event is not None:
                     on_event(happened)
                 return
-            if request.type != "interactive" or payload.get("type") != "block_actions":
+            if request.type != "interactive":
+                return
+            if payload.get("type") == "view_submission":
+                sent = form_sent(payload)
+                if sent is not None and on_form is not None:
+                    on_form(*sent)
+                return
+            if payload.get("type") != "block_actions":
                 return
             user = payload.get("user")
             user_id = user.get("id") if isinstance(user, dict) else None
+            trigger = payload.get("trigger_id")
+            trigger = trigger if isinstance(trigger, str) else ""
             for action in payload.get("actions") or []:
                 if isinstance(action, dict) and isinstance(user_id, str):
-                    on_action(str(action.get("action_id")), str(action.get("value")), user_id)
+                    on_action(
+                        str(action.get("action_id")), str(action.get("value")), user_id, trigger
+                    )
 
         socket = SocketModeClient(app_token=self._app_token, web_client=self._client)
         socket.socket_mode_request_listeners.append(on_request)

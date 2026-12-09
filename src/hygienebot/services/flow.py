@@ -11,7 +11,14 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-from hygienebot.ports import ChatAction, ChatPort, MessagePart, PortError, TrackerPort
+from hygienebot.ports import (
+    ChatAction,
+    ChatForm,
+    ChatPort,
+    MessagePart,
+    PortError,
+    TrackerPort,
+)
 from hygienebot.services.proposals import (
     ProposalError,
     ProposalService,
@@ -21,6 +28,8 @@ from hygienebot.services.proposals import (
 
 ACCEPT = "proposal.accept"
 REJECT = "proposal.reject"
+REJECT_NOTE = "proposal.reject.note"
+"""The form that takes a note with a Reject."""
 ANSWER_WITHIN_WORKING_DAYS = 5
 """How long a question waits for its answer before it closes by itself."""
 MOST_IN_ONE_MESSAGE = 10
@@ -29,6 +38,8 @@ LONGEST_QUOTE = 300
 """How much of a person's words a question shows. Longer words are cut, and marked as cut."""
 DRAW_WAIT_SECONDS = 30.0
 """How long a message waits for another drawing of a message to finish."""
+LONGEST_NOTE = 500
+"""How much a person can write with a Reject."""
 NO_COMMENT = "The comment was not added."
 
 
@@ -83,6 +94,8 @@ def outcome(stored: StoredProposal) -> str:
                 return f"{done} I could not add my comment to the ticket."
             return done
         case ProposalState.REJECTED:
+            if stored.note:
+                return f"Left as it is. {again} Your note: “{stored.note}”"
             return f"Left as it is. {again}"
         case ProposalState.EXPIRED:
             days = ANSWER_WITHIN_WORKING_DAYS
@@ -110,6 +123,27 @@ def comment(stored: StoredProposal, accepted_by: str | None, said_by: str | None
     if said_by is None:
         return f"{moved}, after writing in standup: “{p.evidence}”"
     return f"{moved}. {said_by} wrote in standup: “{p.evidence}”"
+
+
+def note_form(stored: StoredProposal) -> ChatForm:
+    """The form a Reject opens: the change being turned down, and room to say why."""
+    p = stored.proposal
+    return ChatForm(
+        id=REJECT_NOTE,
+        value=str(stored.id),
+        title="Reject this suggestion",
+        text=f"*{p.issue}*: {_plain(p.from_value)} → {_plain(p.to_value)}",
+        label="What is the real status?",
+        submit="Reject",
+        hint="You can leave this empty. Nothing changes in Jira either way.",
+        longest=LONGEST_NOTE,
+    )
+
+
+def _tidy_note(words: str | None) -> str | None:
+    """A note as it is kept: on one line, without space at its ends, and not too long."""
+    note = " ".join((words or "").split())[:LONGEST_NOTE]
+    return note or None
 
 
 def _answered(stored: StoredProposal) -> str:
@@ -186,8 +220,32 @@ class ProposalFlow:
                 )
         return Batch(list(now.values()), problem)
 
-    async def decide(self, proposal_id: int, by: str, *, accept: bool) -> str:
-        """Carry out the owner's answer, show it in the message, and say what became of it."""
+    async def ask_why(self, proposal_id: int, by: str, trigger: str) -> str | None:
+        """Reject was pressed: show the form that takes a note with it.
+
+        None means the form is open, and the question stays open until the
+        form is sent. When the form cannot be shown the Reject counts at once,
+        without a note, and what became of it comes back as from `decide`.
+        """
+        stored = self._proposals.get(proposal_id)
+        if by != stored.proposal.to:
+            raise ProposalError("Only the person who was asked can answer this.")
+        if stored.state is ProposalState.SENT:
+            try:
+                await self._chat.open_form(trigger, note_form(stored))
+            except PortError:
+                pass  # A press must not be lost because a form did not open.
+            else:
+                return None
+        return await self.decide(proposal_id, by, accept=False)
+
+    async def decide(
+        self, proposal_id: int, by: str, *, accept: bool, note: str | None = None
+    ) -> str:
+        """Carry out the owner's answer, show it in the message, and say what became of it.
+
+        `note` is what the person wrote with a Reject, if anything.
+        """
         stored = self._proposals.get(proposal_id)
         p = stored.proposal
         if by != p.to:
@@ -206,7 +264,9 @@ class ProposalFlow:
             self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
             after = await self._apply(stored, by)
         else:
-            after = self._proposals.move(proposal_id, ProposalState.REJECTED, actor=by)
+            after = self._proposals.move(
+                proposal_id, ProposalState.REJECTED, actor=by, note=_tidy_note(note)
+            )
         try:
             await self._draw(after)
         except PortError as error:

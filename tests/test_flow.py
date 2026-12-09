@@ -13,7 +13,14 @@ from hygienebot.fakes import FakeChat, FakeTracker
 from hygienebot.ports import ChatMember, MessagePart, PortError, TrackerIssue, TrackerProject
 from hygienebot.runtime import Runtime
 from hygienebot.services import flow as flow_module
-from hygienebot.services.flow import ACCEPT, LONGEST_QUOTE, REJECT, ProposalFlow
+from hygienebot.services.flow import (
+    ACCEPT,
+    LONGEST_NOTE,
+    LONGEST_QUOTE,
+    REJECT,
+    REJECT_NOTE,
+    ProposalFlow,
+)
 from hygienebot.services.proposals import ProposalError, ProposalState, StoredProposal
 from hygienebot.services.team import Person, Team
 
@@ -166,6 +173,72 @@ async def test_reject_changes_nothing_and_is_never_asked_again(demo_runtime: Run
     assert world.tracker.comments == {}
     assert world.proposals.get(sent.id).state is ProposalState.REJECTED
     assert world.proposals.record(DONE) is None
+
+
+async def test_reject_asks_for_a_note_and_keeps_what_was_written(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+
+    assert await world.flow.ask_why(sent.id, "priya", "trigger-1") is None
+
+    ((trigger, form),) = world.chat.forms
+    assert (trigger, form.id, form.value) == ("trigger-1", REJECT_NOTE, str(sent.id))
+    assert form.text == "*ATL-12*: In Progress → Done"
+    # Nothing is decided until the form is sent. Closing it leaves the question open.
+    assert world.proposals.get(sent.id).state is ProposalState.SENT
+    assert len(world.chat.buttons[world.chat.outbox[0].ts]) == 2
+
+    outcome = await world.flow.decide(
+        sent.id, "priya", accept=False, note="  Still with <QA>,\n until Friday. "
+    )
+    assert outcome == (
+        "Left as it is. I won't ask about moving ATL-12 to Done again. "
+        "Your note: “Still with <QA>, until Friday.”"
+    )
+    after = world.proposals.get(sent.id)
+    assert after.state is ProposalState.REJECTED
+    assert after.note == "Still with <QA>, until Friday."
+    # The message shows the note as text, whatever it holds.
+    assert world.chat.edits[0][2].endswith("Your note: “Still with &lt;QA&gt;, until Friday.”")
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+    assert world.tracker.comments == {}
+
+
+async def test_a_reject_without_a_note_reads_as_before(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    await world.flow.ask_why(sent.id, "priya", "trigger-1")
+    outcome = await world.flow.decide(sent.id, "priya", accept=False, note="   ")
+    assert outcome == "Left as it is. I won't ask about moving ATL-12 to Done again."
+    assert world.proposals.get(sent.id).note is None
+
+    # A long note is cut to what the form allows.
+    other = await world.asked(REVIEW)
+    await world.flow.decide(other.id, "priya", accept=False, note="x" * (LONGEST_NOTE + 50))
+    assert world.proposals.get(other.id).note == "x" * LONGEST_NOTE
+
+
+async def test_a_reject_counts_when_the_form_cannot_be_shown(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+
+    # The stand-in refuses a form without a trigger, as Slack does one that came too late.
+    outcome = await world.flow.ask_why(sent.id, "priya", "")
+
+    assert outcome == "Left as it is. I won't ask about moving ATL-12 to Done again."
+    assert world.proposals.get(sent.id).state is ProposalState.REJECTED
+    assert world.chat.forms == []
+
+
+async def test_a_reject_on_an_answered_question_opens_no_form(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    await world.flow.decide(sent.id, "priya", accept=True)
+
+    assert "already answered" in (await world.flow.ask_why(sent.id, "priya", "trigger-1") or "")
+    assert world.chat.forms == []
+    with pytest.raises(ProposalError, match="Only the person who was asked"):
+        await world.flow.ask_why(sent.id, "sam", "trigger-2")
 
 
 async def test_an_unanswered_question_closes_and_loses_its_buttons(demo_runtime: Runtime) -> None:

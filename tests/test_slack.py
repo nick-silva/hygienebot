@@ -50,6 +50,7 @@ from hygienebot.ports import (
     ChannelEvent,
     ChannelMessage,
     ChatAction,
+    ChatForm,
     ChatIdentity,
     MessagePart,
     PortError,
@@ -221,6 +222,41 @@ async def test_a_message_is_replaced_whole_by_its_new_parts(
             },
         )
     ]
+
+
+async def test_a_form_opens_on_the_press_that_asked_for_it(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    form = ChatForm(
+        id="proposal.reject.note",
+        value="7",
+        title="Reject this suggestion",
+        text="*ATL-12*: In Progress → Done",
+        label="What is the real status?",
+        submit="Reject",
+        hint="You can leave this empty.",
+    )
+    await chat.open_form("trigger-1", form)
+    ((method, _token, sent),) = fake.calls
+    assert method == "views.open"
+    assert sent["trigger_id"] == "trigger-1"
+    view = sent["view"] if isinstance(sent["view"], dict) else json.loads(sent["view"])
+    assert (view["type"], view["callback_id"], view["private_metadata"]) == (
+        "modal",
+        "proposal.reject.note",
+        "7",
+    )
+    assert view["submit"]["text"] == "Reject"
+    section, box = view["blocks"]
+    assert section["text"]["text"] == "*ATL-12*: In Progress → Done"
+    assert box["optional"] is True
+    assert box["element"]["max_length"] == 500
+    assert len(view["title"]["text"]) <= 24  # Slack's limit for a form's title.
+
+    fake.errors["views.open"] = {"error": "expired_trigger_id"}
+    with pytest.raises(PortError, match="too long ago"):
+        await chat.open_form("trigger-1", form)
 
 
 async def test_a_healthy_connection_proves_both_tokens(
@@ -720,10 +756,13 @@ def test_slacks_markup_is_read_as_plain_text() -> None:
 def test_the_listener_acknowledges_first_and_sorts_what_arrives(
     fake_socket: type[FakeSocket],
 ) -> None:
-    pressed: list[tuple[str, str, str]] = []
+    pressed: list[tuple[str, str, str, str]] = []
     happened: list[ChannelEvent] = []
+    filled: list[tuple[str, str, str, str]] = []
     chat = SlackChat(BOT_TOKEN, APP_TOKEN)
-    chat.listen(lambda *press: pressed.append(press), happened.append)
+    chat.listen(
+        lambda *press: pressed.append(press), happened.append, lambda *sent: filled.append(sent)
+    )
     (handler,) = fake_socket.made[0].socket_mode_request_listeners
     acks: list[str] = []
     client = SimpleNamespace(send_socket_mode_response=lambda reply: acks.append(reply.envelope_id))
@@ -739,17 +778,31 @@ def test_the_listener_acknowledges_first_and_sorts_what_arrives(
         {
             "type": "block_actions",
             "user": {"id": MEMBER},
+            "trigger_id": "trigger-1",
             "actions": [{"action_id": "proposal.accept", "value": "7"}],
         },
     )
     arrive("interactive", {"type": "view_submission", "user": {"id": MEMBER}})
+    view = {
+        "callback_id": "proposal.reject.note",
+        "private_metadata": "7",
+        "state": {"values": {"note": {"written": {"type": "plain_text_input", "value": "No."}}}},
+    }
+    arrive("interactive", {"type": "view_submission", "user": {"id": MEMBER}, "view": view})
+    # A box left empty comes back as nothing at all.
+    empty = {**view, "state": {"values": {"note": {"written": {"value": None}}}}}
+    arrive("interactive", {"type": "view_submission", "user": {"id": MEMBER}, "view": empty})
     arrive("slash_commands", {})
 
-    assert acks == ["e0", "e1", "e2", "e3", "e4"]  # Everything is acknowledged.
+    assert len(acks) == 7  # Everything is acknowledged, which closes a form.
+    assert filled == [
+        ("proposal.reject.note", "7", MEMBER, "No."),
+        ("proposal.reject.note", "7", MEMBER, ""),
+    ]
     assert [(e.kind, e.message.author_id, e.message.text) for e in happened] == [
         ("posted", MEMBER, "ATL-1 is done")
     ]
-    assert pressed == [("proposal.accept", "7", MEMBER)]
+    assert pressed == [("proposal.accept", "7", MEMBER, "trigger-1")]
 
 
 def test_a_listener_with_nobody_to_tell_still_acknowledges(fake_socket: type[FakeSocket]) -> None:

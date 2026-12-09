@@ -9,6 +9,7 @@ from hygienebot.connectors.base import Health
 from hygienebot.ports import (
     ChannelMessage,
     ChatAction,
+    ChatForm,
     ChatIdentity,
     ChatMember,
     MessagePart,
@@ -42,6 +43,8 @@ class FakeChat:
         self.parts: dict[str, tuple[MessagePart, ...]] = {}
         self.buttons: dict[str, tuple[ChatAction, ...]] = {}
         self.edits: list[tuple[str, str, str]] = []
+        # Each form the bot showed, with the trigger it was shown on.
+        self.forms: list[tuple[str, ChatForm]] = []
         self._tick = 0
 
     def _next_ts(self) -> str:
@@ -92,6 +95,11 @@ class FakeChat:
     ) -> None:
         self.edits.append((channel, ts, text))
         self._show(ts, text, parts)
+
+    async def open_form(self, trigger: str, form: ChatForm) -> None:
+        if not trigger:
+            raise PortError("The press came too long ago to show a form for it.")
+        self.forms.append((trigger, form))
 
     def _show(self, ts: str, text: str, parts: Sequence[MessagePart]) -> None:
         self.parts[ts] = tuple(parts) or (MessagePart(text),)

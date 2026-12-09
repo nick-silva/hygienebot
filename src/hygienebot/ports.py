@@ -107,6 +107,27 @@ class MessagePart:
     actions: tuple[ChatAction, ...] = ()
 
 
+@dataclass(frozen=True)
+class ChatForm:
+    """A small form shown over a conversation, with one box to write in.
+
+    `id` and `value` come back with what the person wrote, when they send it.
+    """
+
+    id: str
+    value: str
+    title: str
+    text: str
+    """What the form is about, above the box."""
+    label: str
+    """The question the box answers."""
+    submit: str
+    """The words on the button that sends it."""
+    hint: str = ""
+    longest: int = 500
+    """How many characters the box takes."""
+
+
 class ChatPort(Protocol):
     async def identity(self) -> ChatIdentity: ...
 
@@ -125,6 +146,14 @@ class ChatPort(Protocol):
         self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> None:
         """Replace a message the bot sent, buttons included. `text` and `parts` as for sending."""
+        ...
+
+    async def open_form(self, trigger: str, form: ChatForm) -> None:
+        """Show a form to the person who just pressed a button.
+
+        `trigger` came with the press and is good for a few seconds only.
+        The box may be left empty. PortError when the form could not be shown.
+        """
         ...
 
     async def channel_history(self, channel: str, since: datetime) -> list[ChannelMessage]:

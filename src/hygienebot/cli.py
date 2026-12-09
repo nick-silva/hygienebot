@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -64,7 +64,7 @@ from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.scenarios.schema import Scenario
 from hygienebot.services.connections import ConnectionView
-from hygienebot.services.flow import ACCEPT, REJECT, ProposalFlow
+from hygienebot.services.flow import ACCEPT, REJECT, REJECT_NOTE, ProposalFlow
 from hygienebot.services.proposals import ProposalError
 from hygienebot.services.standup import StandupReader
 from hygienebot.services.team import (
@@ -557,17 +557,31 @@ def run_serve(args: argparse.Namespace) -> int:
             return 1
         flow = live.flow
 
-        def on_action(action_id: str, value: str, user_id: str) -> None:
-            if action_id not in (ACCEPT, REJECT) or not value.isdigit():
-                return
+        def answer(
+            value: str, what: str, user_id: str, work: Coroutine[Any, Any, str | None]
+        ) -> None:
             try:
-                outcome = asyncio.run(flow.decide(int(value), user_id, accept=action_id == ACCEPT))
+                outcome = asyncio.run(work)
             except (ProposalError, PortError) as error:
                 outcome = f"not carried out. {error}"
-            say(f"Proposal {value}, {action_id.rpartition('.')[2]} by {user_id}: {outcome}")
+            say(f"Proposal {value}, {what} by {user_id}: {outcome or 'asked for a note.'}")
+
+        def on_action(action_id: str, value: str, user_id: str, trigger: str) -> None:
+            if not value.isdigit():
+                return
+            if action_id == ACCEPT:
+                answer(value, "accept", user_id, flow.decide(int(value), user_id, accept=True))
+            elif action_id == REJECT:
+                answer(value, "reject", user_id, flow.ask_why(int(value), user_id, trigger))
+
+        def on_form(form_id: str, value: str, user_id: str, written: str) -> None:
+            if form_id != REJECT_NOTE or not value.isdigit():
+                return
+            rejected = flow.decide(int(value), user_id, accept=False, note=written)
+            answer(value, "reject", user_id, rejected)
 
         # Listen first and catch up second, so nothing falls between the two.
-        socket = cast(Any, live.chat).listen(on_action, live.reader.heard)
+        socket = cast(Any, live.chat).listen(on_action, live.reader.heard, on_form)
         say("Listening to the standup channel and for answers in Slack. Ctrl+C stops it.")
         try:
             asyncio.run(follow(live.reader, live.chat))

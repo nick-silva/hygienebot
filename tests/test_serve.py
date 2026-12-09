@@ -36,15 +36,17 @@ class ListeningChat(FakeChat):
     def __init__(self) -> None:
         super().__init__("Example", [ChatMember("priya", "Priya")])
         self.socket = Socket()
-        self.press: Callable[[str, str, str], None] = lambda *_press: None
+        self.press: Callable[[str, str, str, str], None] = lambda *_press: None
         self.tell: Callable[[ChannelEvent], None] = lambda _event: None
+        self.fill: Callable[[str, str, str, str], None] = lambda *_sent: None
 
     def listen(
         self,
-        on_action: Callable[[str, str, str], None],
+        on_action: Callable[[str, str, str, str], None],
         on_event: Callable[[ChannelEvent], None],
+        on_form: Callable[[str, str, str, str], None],
     ) -> Socket:
-        self.press, self.tell = on_action, on_event
+        self.press, self.tell, self.fill = on_action, on_event, on_form
         return self.socket
 
 
@@ -127,9 +129,9 @@ def test_serve_reads_the_channel_and_acts_on_the_answer(
         clock.advance(timedelta(seconds=DEFAULT_QUIET_SECONDS))
         await reader.tick(chat)
         # The press arrives on the connection's own thread, as it does from Slack.
-        await asyncio.to_thread(chat.press, "proposal.accept", "1", "priya")
-        await asyncio.to_thread(chat.press, "proposal.accept", "1", "sam")
-        await asyncio.to_thread(chat.press, "something.else", "1", "priya")
+        await asyncio.to_thread(chat.press, "proposal.accept", "1", "priya", "t1")
+        await asyncio.to_thread(chat.press, "proposal.accept", "1", "sam", "t2")
+        await asyncio.to_thread(chat.press, "something.else", "1", "priya", "t3")
 
     monkeypatch.setattr(cli, "follow", one_morning)
     assert cli.main(["serve"]) == 0
@@ -141,6 +143,36 @@ def test_serve_reads_the_channel_and_acts_on_the_answer(
     assert "Proposal 1, accept by sam: not carried out. Only the person who was asked" in out
     assert install.tracker.issues["ATL-12"].status == "Done"
     assert chat.socket.closed
+
+
+def test_serve_takes_a_note_with_a_reject(
+    install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install.save_team()
+    chat, clock = install.chat, install.clock
+
+    async def one_morning(reader: StandupReader, _chat: ChatPort, **_options: Any) -> None:
+        await reader.tick(chat)
+        chat.tell(
+            ChannelEvent(
+                "posted", chat.post_as("priya", CHANNEL, "ATL-12 is done.", at=clock.now())
+            )
+        )
+        clock.advance(timedelta(seconds=DEFAULT_QUIET_SECONDS))
+        await reader.tick(chat)
+        await asyncio.to_thread(chat.press, "proposal.reject", "1", "priya", "t1")
+        ((trigger, form),) = chat.forms
+        assert trigger == "t1"
+        await asyncio.to_thread(chat.fill, "some.other.form", form.value, "priya", "Hello")
+        await asyncio.to_thread(chat.fill, form.id, form.value, "priya", "Still in review.")
+
+    monkeypatch.setattr(cli, "follow", one_morning)
+    assert cli.main(["serve"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Proposal 1, reject by priya: asked for a note." in out
+    assert "Your note: “Still in review.”" in out
+    assert install.tracker.issues["ATL-12"].status == "In Progress"
 
 
 def test_serve_can_be_given_a_quiet_period_for_one_run(
