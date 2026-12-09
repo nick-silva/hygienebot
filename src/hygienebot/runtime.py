@@ -19,6 +19,7 @@ from hygienebot.datahome.db import create_db_engine, create_session_factory
 from hygienebot.datahome.migrate import MigrationResult, upgrade
 from hygienebot.datahome.paths import DataHome
 from hygienebot.datahome.secrets import SecretStore, load_or_create_key
+from hygienebot.services.activity import ActivityService
 from hygienebot.services.capture import CaptureService
 from hygienebot.services.connections import ConnectionService
 from hygienebot.services.messages import MessageService
@@ -44,6 +45,7 @@ class Runtime:
     messages: MessageService
     proposals: ProposalService
     mutes: MuteService
+    activity: ActivityService
     capture: CaptureService
     team: TeamService
     migration: MigrationResult
@@ -109,6 +111,7 @@ def open_runtime(
         messages=messages,
         proposals=proposals,
         mutes=mutes,
+        activity=ActivityService(sessions),
         capture=capture,
         team=team,
         migration=migration,

@@ -91,7 +91,8 @@ def fingerprint(proposal: Proposal) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
-def _stored(row: ProposalRow) -> StoredProposal:
+def stored_from(row: ProposalRow) -> StoredProposal:
+    """A row as the proposal it holds."""
     return StoredProposal(
         id=row.id,
         proposal=Proposal(
@@ -157,14 +158,14 @@ class ProposalService:
                     data={"proposal": row.id, "gap": proposal.gap, "to": proposal.to},
                 )
             )
-            return _stored(row)
+            return stored_from(row)
 
     def get(self, proposal_id: int) -> StoredProposal:
         with self._sessions() as session:
             row = session.get(ProposalRow, proposal_id)
             if row is None:
                 raise ProposalError(f"There is no proposal {proposal_id}.")
-            return _stored(row)
+            return stored_from(row)
 
     def in_state(
         self, state: ProposalState, *, untouched_since: datetime | None = None
@@ -177,7 +178,7 @@ class ProposalService:
         if untouched_since is not None:
             query = query.where(ProposalRow.updated_at <= untouched_since)
         with self._sessions() as session:
-            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+            return [stored_from(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
     def about(self, recipient: str, issue: str, state: ProposalState) -> list[StoredProposal]:
         """One person's proposals about one ticket that are in this state, oldest first."""
@@ -187,13 +188,13 @@ class ProposalService:
             ProposalRow.state == state.value,
         )
         with self._sessions() as session:
-            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+            return [stored_from(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
     def on_message(self, message_ts: str) -> list[StoredProposal]:
         """The proposals one message asks about, in the order they were found."""
         query = select(ProposalRow).where(ProposalRow.message_ts == message_ts)
         with self._sessions() as session:
-            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+            return [stored_from(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
     def unanswered(self, *, working_days: int) -> list[StoredProposal]:
         """Questions sent at least this many working days ago and still not answered."""
@@ -207,7 +208,7 @@ class ProposalService:
             # A sent question changes again only when it is answered, so its
             # last change is the moment it was sent.
             return [
-                _stored(row)
+                stored_from(row)
                 for row in rows
                 if working_days_after(row.updated_at, working_days) <= now
             ]
@@ -270,4 +271,4 @@ class ProposalService:
                 )
             )
             session.flush()
-            return _stored(row)
+            return stored_from(row)

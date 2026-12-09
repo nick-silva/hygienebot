@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Coroutine, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -100,6 +100,7 @@ EXIT_HANDBACK = 4
 EXIT_NOT_STARTED = 126
 EXIT_NOT_FOUND = 127
 INTERRUPT_GRACE_SECONDS = 30
+LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 TICK_SECONDS = 2.0
 
 
@@ -161,6 +162,30 @@ def run_demo(args: argparse.Namespace) -> int:
             return 0
         finally:
             runtime.close()
+
+
+def run_web(args: argparse.Namespace) -> int:
+    """Serve this install's pages: its connections, and every proposal and its outcome."""
+    import uvicorn
+
+    from hygienebot.web import create_app
+
+    base = Settings.from_env()
+    settings = replace(base, host=args.host or base.host, port=args.port or base.port)
+    if settings.host not in LOOPBACK:
+        say(
+            f"These pages have no sign-in yet, so they are served to this machine only, "
+            f"not on {settings.host}. Leave the address unset, or use 127.0.0.1."
+        )
+        return EXIT_USAGE
+    runtime = open_runtime(settings)
+    try:
+        say(f"Open http://{settings.host}:{settings.port} to look around. Ctrl+C stops it.")
+        say("These pages have no sign-in. They can be reached from this machine only.")
+        uvicorn.run(create_app(runtime), host=settings.host, port=settings.port, log_config=None)
+        return 0
+    finally:
+        runtime.close()
 
 
 def run_doctor(args: argparse.Namespace) -> int:
@@ -872,6 +897,13 @@ def build_parser() -> argparse.ArgumentParser:
     standup.add_argument("--as", dest="speaker", required=True, metavar="MEMBER_ID")
     standup.add_argument("--text", required=True, help="what they said")
     standup.set_defaults(handler=run_standup)
+
+    web = commands.add_parser(
+        "web", help="show this install's pages: connections, and every proposal and its outcome"
+    )
+    web.add_argument("--host", help=f"address on this machine (default {DEFAULT_HOST})")
+    web.add_argument("--port", type=int, help=f"port (default {DEFAULT_PORT}, or HYGIENEBOT_PORT)")
+    web.set_defaults(handler=run_web)
 
     serve = commands.add_parser("serve", help="stay connected to Slack and act on each answer")
     serve.add_argument(

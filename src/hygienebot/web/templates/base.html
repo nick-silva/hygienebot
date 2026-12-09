@@ -11,6 +11,7 @@
     <a class="brand" href="/connections">Hygiene Bot</a>
     <nav aria-label="Main">
       <a href="/connections"{% if page == "connections" %} aria-current="page"{% endif %}>Connections</a>
+      <a href="/activity"{% if page == "activity" %} aria-current="page"{% endif %}>Activity</a>
       {% if demo %}<a href="/demo"{% if page == "demo" %} aria-current="page"{% endif %}>Demo team</a>{% endif %}
     </nav>
     {% if demo %}<span class="pill pill-demo">Demo mode</span>{% endif %}

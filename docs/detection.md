@@ -73,6 +73,7 @@ Three commands run this by hand today, against real connections:
 | --- | --- |
 | `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira |
 | `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
+| `hygienebot web` | Shows the Activity page: every proposal, who was asked and what became of it |
 | `hygienebot serve` | Stays connected to Slack, reads the standup channel, and acts on each Accept or Reject |
 
 `hygienebot serve` reads the team's standup channel by itself, as described at the top of this page. The `standup` command remains for trying an update by hand: it reads the words at once, with no waiting.

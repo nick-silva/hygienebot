@@ -260,6 +260,30 @@ thead th {
   color: var(--muted);
 }
 
+.activity th[scope="row"] .tag {
+  display: block;
+  font-weight: 400;
+}
+
+.activity tr:has(+ .detail) > * {
+  border-bottom: 0;
+}
+
+.activity .detail td {
+  padding-top: 0;
+}
+
+details summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.steps {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+}
+
 footer {
   padding: 1rem 1.25rem;
   color: var(--muted);

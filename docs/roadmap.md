@@ -4,7 +4,7 @@ Seven milestones take the bot from an empty repository to a public v1.0. Each en
 
 A ticked box is a work package that has landed. "Maintainer's part" lists what only a person can do, such as creating accounts.
 
-**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals and their expiry, one direct message per person with Accept and Reject on each ticket, a note with Reject, a mute for one ticket, the Jira write-back and reading the standup channel are built, and on 2026-12-09 the loop ran end to end against the sandbox: a post in the standup channel, a direct message about two tickets, and a press on each button. A box is ticked once its package is whole and has been seen working there.
+**Now:** M0 is built and released as 0.1.0. M1 is in progress. Detection, proposals and their expiry, one direct message per person with Accept and Reject on each ticket, a note with Reject, a mute for one ticket, the Jira write-back, reading the standup channel and the Activity page are built, and on 2026-12-09 the loop ran end to end against the sandbox: a post in the standup channel, a direct message about two tickets, and a press on each button. A box is ticked once its package is whole and has been seen working there.
 
 ## M0 Skeleton
 
@@ -50,7 +50,7 @@ The core loop works end to end and its accuracy is measured.
 - [ ] Proposal pipeline: states, repeat prevention, expiry
 - [x] Slack DM: digest with evidence, Accept, Reject with a note, a basic mute
 - [x] Jira write-back: transition, a comment naming who accepted, confirmation before reporting success
-- [ ] Activity page: every proposal and its outcome
+- [x] Activity page: every proposal and its outcome
 - [ ] Shadow mode and the go-live announcement
 - [ ] Simulator v1: five personas, a two-week story, and commands to seed, play a day and reset
 - [ ] Evaluation harness, and the first published accuracy scorecard

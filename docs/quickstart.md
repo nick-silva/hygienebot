@@ -55,6 +55,8 @@ Open <http://127.0.0.1:8321> in a browser. Press Ctrl+C in the terminal to stop.
 
 In demo mode all three are stand-ins held in memory. They behave like the real services as far as the bot can tell, which is what lets the same code run in tests, in the demo and, later, against a live workspace.
 
+**Activity** lists every proposal the bot has made, newest first: the ticket, the change, who was asked, the outcome and how long the answer took. Each row opens to the words the person wrote, any note they gave, and each step with its time. In the demo it starts empty.
+
 **Demo team** shows the sample scenario:
 
 - what three teammates said in their standup channel;
@@ -84,6 +86,7 @@ Today the container runs the demo. Its connections to real services are set up w
 | `uv run hygienebot demo --port 9000` | Uses another port. |
 | `uv run hygienebot doctor` | Checks a real install: data directory, database schema, secret key and each connection. If the data directory exists but is empty, this sets it up. |
 | `uv run hygienebot doctor --demo` | The same report for the built-in demo. |
+| `uv run hygienebot web` | Shows a real install's pages, Connections and Activity, at <http://127.0.0.1:8321>. They have no sign-in yet, so the command serves this machine only. `--port` picks another port. |
 | `uv run hygienebot connect slack` | Sets up a connection from the terminal, hiding each secret as you paste it. `connect llm` does the same for a local model. See [Connections](connections.md). |
 | `uv run hygienebot new-key` | Prints a new secret key for the `HYGIENEBOT_SECRET_KEY` environment variable. Its output is a secret. |
 

@@ -115,8 +115,8 @@ Review what you commit. The guard is a net, not a substitute.
 
 ## The web interface
 
-- It binds to this machine only (`127.0.0.1`) unless configured otherwise.
+- It binds to this machine only (`127.0.0.1`) by default. The demo can be told to listen elsewhere, as in a container. `hygienebot web`, which shows a real install, refuses any address but this machine's.
 - Pages load nothing from other sites and run no inline code.
 - The Host header is checked, and a form post from another site is refused.
 - Text from chat and the tracker is always escaped before it is shown.
-- Sign-in and roles arrive with the setup wizard. Until then the web interface runs only in demo mode, where there is nothing private to protect.
+- Sign-in and roles arrive with the setup wizard. Until then the pages of a real install have no sign-in, and anyone who can use the machine can read them. That is why `hygienebot web` serves this machine only. The Activity page shows what people wrote in standup, and their notes.

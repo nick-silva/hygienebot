@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Activity · Hygiene Bot{% endblock %}
+{% block content %}
+<h1>Activity</h1>
+{% if rows %}
+<p class="lead">
+  {{ rows | length }} proposal{{ "" if rows | length == 1 else "s" }}{% if capped %}, the newest{% endif %}:
+  {{ counts.applied }} applied, {{ counts.rejected }} rejected, {{ counts.open }} waiting for an answer,
+  {{ counts.other }} ended another way.
+</p>
+<table class="activity">
+  <thead>
+    <tr>
+      <th scope="col">Found</th>
+      <th scope="col">Issue</th>
+      <th scope="col">Change</th>
+      <th scope="col">Asked</th>
+      <th scope="col">Outcome</th>
+      <th scope="col">Answered after</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr id="proposal-{{ row.id }}">
+      <td>{{ row.found_at | when }}</td>
+      <th scope="row">{{ row.issue }}{% if row.summary %}<span class="tag"> {{ row.summary }}</span>{% endif %}</th>
+      <td>{{ row.from_value }} → {{ row.to_value }}</td>
+      <td>{{ row.asked }}</td>
+      <td><span class="pill pill-{{ row.tone }}">{{ row.outcome }}</span></td>
+      <td>{{ row.answered_after }}</td>
+    </tr>
+    <tr class="detail">
+      <td colspan="6">
+        <details>
+          <summary>Evidence and history</summary>
+          <p><strong>{{ row.said_by }} said:</strong> <q>{{ row.evidence }}</q></p>
+          {% if row.note %}<p><strong>{{ row.note_label }}:</strong> {{ row.note }}</p>{% endif %}
+          <ol class="steps">
+            {% for step in row.steps %}
+            <li><span class="tag">{{ step.at | when }}</span> {{ step.what }}{% if step.who %}, by {{ step.who }}{% endif %}</li>
+            {% endfor %}
+          </ol>
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="lead">Nothing yet.</p>
+<p>
+  A proposal appears here when the bot reads a standup update and finds that the tracker
+  says something else. Each one shows who was asked and what became of it.
+</p>
+{% endif %}
+{% endblock %}
