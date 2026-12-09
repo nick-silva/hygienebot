@@ -94,4 +94,4 @@ A local model and another GPU workload cannot share one graphics card. The guard
 
 ## What comes next
 
-Milestone M0 is built. The setup wizard in the browser moved to milestone M2. The [roadmap](roadmap.md) lists every work package.
+Milestone M0 is built and M1 is in progress. The setup wizard in the browser moved to milestone M2. The [roadmap](roadmap.md) lists every work package.

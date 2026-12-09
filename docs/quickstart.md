@@ -53,7 +53,7 @@ Open <http://127.0.0.1:8321> in a browser. Press Ctrl+C in the terminal to stop.
 - when it was last checked and when it last worked;
 - a Test button that runs the check again.
 
-In demo mode all three are stand-ins held in memory. They behave like the real services as far as the bot can tell, which is what lets the same code run in tests, in the demo and, later, against a live workspace.
+In demo mode all three are stand-ins held in memory. They behave like the real services as far as the bot can tell, which is what lets the same code run in tests, in the demo and against a live workspace.
 
 **Activity** lists every proposal the bot has made, newest first: the ticket, the change, who was asked, the outcome and how long the answer took. Each row opens to the words the person wrote, any note they gave, and each step with its time. In the demo it starts empty.
 
@@ -62,9 +62,9 @@ In demo mode all three are stand-ins held in memory. They behave like the real s
 - what three teammates said in their standup channel;
 - what their tracker shows;
 - the answers the scenario expects: which owner a correct bot would ask, about which ticket, quoting which words;
-- what the bot has sent so far, which today is one hello message.
+- what the bot has sent so far, which in the demo is one hello message.
 
-The bot does not produce the expected answers yet. Detection arrives in milestone M1. What the demo shows today is the foundation: the data directory, migrations, the connection framework, health checks and the scenario format. Encrypted secret storage is built and tested too, though demo mode has no secrets to store.
+The demo does not work out the expected answers. Its model is a stand-in, and detection needs a real one. Detection is built, and runs against a real Slack workspace, Jira site and model: [Detection](detection.md) follows an update from the standup channel to a moved ticket, and [Connections](connections.md) covers the setup. What the demo shows is the foundation: the data directory, migrations, the connection framework, health checks, the scenario format and the pages.
 
 ## In a container
 
@@ -76,7 +76,7 @@ docker compose up --build
 
 Then open <http://localhost:8321>. The Compose file publishes the page to this machine only, because the web interface has no sign-in yet. Everything the bot remembers lives in one volume, mounted at `/data`.
 
-Today the container runs the demo. Its connections to real services are set up with environment variables, as [Connections](connections.md) describes, and a long-running mode for them arrives with milestone M1. The [GPU guard](gpu-guard.md) does not work from inside a container.
+Today the container runs the demo. Its connections to real services are set up with environment variables, as [Connections](connections.md) describes, and the long-running mode for them is `hygienebot serve`, which has not yet been tried in a container. The [GPU guard](gpu-guard.md) does not work from inside a container.
 
 ## Other commands
 
@@ -102,4 +102,4 @@ The `demo` and `doctor` reports are written to be pasted into a bug report. They
 
 ## What comes next
 
-Milestone M0 is built. After that, M1 adds the first real feature: reading standup updates and proposing status changes.
+To run the bot against your own workspace, start with [Connections](connections.md), then [Detection](detection.md). Milestone M1, reading standup updates and proposing status changes, is in progress, and the [roadmap](roadmap.md) shows what is built.
