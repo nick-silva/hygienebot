@@ -14,9 +14,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from hygienebot.clock import Clock
-from hygienebot.detection.drift import Statement, detect_status_drift
+from hygienebot.detection.drift import Proposal, Statement, detect_status_drift
 from hygienebot.detection.notes import Named, attribute
-from hygienebot.ports import ChannelEvent, ChatPort, ModelPort, PortError, TrackerPort
+from hygienebot.ports import (
+    ChannelEvent,
+    ChannelMessage,
+    ChatPort,
+    ModelPort,
+    PortError,
+    TrackerPort,
+)
 from hygienebot.services.capture import CaptureService
 from hygienebot.services.flow import (
     ANSWER_WITHIN_WORKING_DAYS,
@@ -24,7 +31,12 @@ from hygienebot.services.flow import (
     by_recipient,
     safe_in_chat,
 )
-from hygienebot.services.proposals import ProposalService, ProposalState, StoredProposal
+from hygienebot.services.proposals import (
+    ProposalError,
+    ProposalService,
+    ProposalState,
+    StoredProposal,
+)
 from hygienebot.services.team import Team
 
 MAX_AGE = timedelta(days=3)
@@ -52,6 +64,9 @@ NOTES = "notes:"
 """What comes before a direct-message channel's id where its messages are stored."""
 NOTES_QUIET = timedelta(seconds=30)
 """The longest a person who sent notes is kept waiting for them to be read."""
+REPLY = "reply:"
+"""What comes before a proposal's number where the note written with its Reject is stored."""
+REPLY_TS = "note"
 MOST_LINES_BACK = 10
 LONGEST_LINE_BACK = 200
 
@@ -273,25 +288,8 @@ class StandupReader:
         if not self._team.knows(speaker):
             self._report(f"{speaker} is not on the team list, so there is nothing to compare.")
             return 0
-        if self._model is None:
-            raise PortError(
-                "No usable model is connected.",
-                "Run `hygienebot connect llm`, then start the bot again.",
-            )
-        team = self._team
-        dropped: list[PortError] = []
-        found = await detect_status_drift(
-            [Statement(author_id=speaker, text=text)],
-            self._tracker,
-            self._model,
-            project=team.project,
-            tracker_id=team.tracker_id,
-            chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
-            owner_id=team.owner_chat_id,
-            on_dropped=lambda _statement, error: dropped.append(error),
-        )
-        if dropped:
-            self._not_read(dropped[0])
+        found = await self._find(Statement(author_id=speaker, text=text))
+        if found is None:
             return 0
         if not found:
             self._report(
@@ -357,6 +355,87 @@ class StandupReader:
                     )
                 except PortError as error:
                     self._report(f"Could not tell {update.author_id} how their notes went: {error}")
+        if failed is not None:
+            raise failed
+        return read
+
+    def keep_reject_notes(self) -> int:
+        """Store the note of each proposal rejected lately, to be read. Returns how many were new.
+
+        The proposals are the record, so a note written while the bot was busy,
+        or just before it stopped, is still found. Each is stored once.
+        """
+        now = self._clock.now()
+        kept = 0
+        for stored in self._proposals.in_state(ProposalState.REJECTED, touched_since=now - MAX_AGE):
+            if not stored.note:
+                continue
+            note = ChannelMessage(
+                channel=f"{REPLY}{stored.id}",
+                author_id=stored.proposal.to,
+                text=stored.note,
+                ts=REPLY_TS,
+                at=now,
+            )
+            if self._capture.take(note) == "stored":
+                kept += 1
+        return kept
+
+    async def read_reply(self, rejected: StoredProposal) -> int:
+        """The note a person wrote with a Reject: ask about the status it names instead.
+
+        The note is read against that one ticket, as that person's own words.
+        A status it names is put to them as a new question, even if the same
+        change was asked about before: their note is a new reason to ask.
+        Nothing is asked when the note names no other status, or when that
+        change is already being asked about.
+
+        Returns how many questions were new. PortError means the tracker or the
+        model could not be asked, and the note can be read again later.
+        """
+        p = rejected.proposal
+        if not rejected.note or not self._team.knows(p.to):
+            return 0
+        found = await self._find(Statement(author_id=p.to, text=rejected.note, about=p.issue))
+        new: list[StoredProposal] = []
+        for proposal in found or ():
+            if proposal.to != p.to or proposal.to_value == p.to_value:
+                continue  # Someone else's to decide, or the very change they turned down.
+            line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
+            if self._proposals.open_for(proposal.issue, proposal.field, proposal.to_value):
+                self._report(f"{line}. Not sent: this is being asked about already.")
+                continue
+            stored = self._proposals.record(replace(proposal, follows=rejected.id))
+            if stored is not None:
+                new.append(stored)
+        if found is not None and not new:
+            self._report(f"The note on {p.issue} names no other status to ask about.")
+        await self._ask(new, say_unsent=True)
+        return len(new)
+
+    async def read_replies_due(self) -> int:
+        """Read each note written with a Reject that has not been read yet. Returns how many."""
+        self.keep_reject_notes()
+        read = 0
+        failed: PortError | None = None
+        for channel in self._capture.channels_waiting(REPLY):
+            number = channel.removeprefix(REPLY)
+            for update in self._capture.due(channel, timedelta(0)):
+                try:
+                    rejected = self._proposals.get(int(number))
+                except (ValueError, ProposalError):
+                    self._capture.settle(update, proposals=0)
+                    continue
+                self._report(
+                    f"Note from {update.author_id} with their Reject on {rejected.proposal.issue}."
+                )
+                try:
+                    found = await self.read_reply(rejected)
+                except PortError as error:
+                    failed = failed or error
+                    continue
+                self._capture.settle(update, proposals=found)
+                read += 1
         if failed is not None:
             raise failed
         return read
@@ -457,6 +536,7 @@ class StandupReader:
                     self._sweep_at = now + SWEEP_EVERY
                 await self.read_due()
                 await self.read_notes_due(chat)
+                await self.read_replies_due()
             except PortError as error:
                 if self._reading.failed(error, now):
                     self._say("Held up.", error, KEPT)
@@ -478,6 +558,34 @@ class StandupReader:
                     self._report("Questions are no longer held up.")
 
     # --- internals -------------------------------------------------------------------
+
+    async def _find(self, statement: Statement) -> list[Proposal] | None:
+        """What one person's words say that Jira does not. None when they could not be used.
+
+        Words too long for the model, or that it cannot answer usably even at a
+        second try, are dropped with a word about why.
+        """
+        if self._model is None:
+            raise PortError(
+                "No usable model is connected.",
+                "Run `hygienebot connect llm`, then start the bot again.",
+            )
+        team = self._team
+        dropped: list[PortError] = []
+        found = await detect_status_drift(
+            [statement],
+            self._tracker,
+            self._model,
+            project=team.project,
+            tracker_id=team.tracker_id,
+            chat_id=lambda tracker_id: team.chat_id(tracker_id) or "",
+            owner_id=team.owner_chat_id,
+            on_dropped=lambda _statement, error: dropped.append(error),
+        )
+        if dropped:
+            self._not_read(dropped[0])
+            return None
+        return found
 
     async def _ask(
         self, proposals: Sequence[StoredProposal], *, say_unsent: bool

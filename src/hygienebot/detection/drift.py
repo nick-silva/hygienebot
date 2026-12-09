@@ -76,6 +76,8 @@ class Statement:
 
     author_id: str
     text: str
+    about: str = ""
+    """The one ticket the words answer a question about. Empty for an ordinary update."""
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ class Proposal:
     owner. An empty `speaker` is not known. `noted_by` is set when the words
     come from notes someone took for the team: it is the person who sent the
     notes, or `FROM_A_COMMAND` when they were given on the command line.
+    `follows` is the number of the proposal this one answers: the person
+    turned that one down with a note, and the note is the evidence here.
     """
 
     issue: str
@@ -99,6 +103,7 @@ class Proposal:
     confidence: str
     speaker: str = ""
     noted_by: str = ""
+    follows: int = 0
 
 
 def _squash(text: str) -> str:
@@ -113,6 +118,12 @@ def build_prompt(statement: Statement, offered: Sequence[tuple[TrackerIssue, lis
             f'- {issue.key}: "{issue.summary}". Status in the tracker: {issue.status}. '
             f"May be: {may_be}."
         )
+    if statement.about:
+        lines += [
+            "",
+            f"The update is the writer's answer to a question about {statement.about}. "
+            f'Words such as "this" and "it" mean {statement.about}.',
+        ]
     lines += ["", "The update, between the lines:", "-----", statement.text, "-----"]
     return "\n".join(lines)
 
@@ -140,13 +151,19 @@ async def detect_status_drift(
         # Candidates: the speaker's own unfinished tickets, and any ticket named
         # outright, whatever its status. A finished ticket is rarely what an update
         # is about unless it names it, and a long history would crowd the prompt.
-        candidates = {
-            issue.key: issue
-            for issue in await tracker.search(
-                project=project, assignee_id=tracker_id(statement.author_id), exclude_done=True
-            )
-        }
-        for key in ISSUE_KEY.findall(statement.text):
+        if statement.about:
+            # An answer to a question about one ticket is read against that ticket alone.
+            candidates = {}
+            named = [statement.about]
+        else:
+            candidates = {
+                issue.key: issue
+                for issue in await tracker.search(
+                    project=project, assignee_id=tracker_id(statement.author_id), exclude_done=True
+                )
+            }
+            named = ISSUE_KEY.findall(statement.text)
+        for key in named:
             if key not in candidates:
                 try:
                     candidates[key] = await tracker.get_issue(key)

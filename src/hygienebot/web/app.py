@@ -137,7 +137,9 @@ def activity_view(activity: Activity, name_of: Callable[[str], str | None]) -> A
     p = stored.proposal
     outcome, tone = OUTCOMES[stored.state]
     source = ""
-    if p.noted_by:
+    if p.follows:
+        source = "From the note they wrote when they rejected an earlier suggestion."
+    elif p.noted_by:
         taker = name_of(p.noted_by)
         source = f"From standup notes sent by {taker}." if taker else "From standup notes."
     return ActivityView(

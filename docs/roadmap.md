@@ -99,7 +99,7 @@ The bot remembers, the team can correct it, and the owner can undo.
 - [ ] Sources: upload and paste first, then Confluence
 - [ ] Memory layer: kinds, scopes, sources and expiry, on a Memory page
 - [ ] Open team memory: anyone writes, the owner gets a digest, Undo, and the author is told
-- [ ] Reject-note iteration: revised proposals and replies in the thread
+- [ ] Reject-note iteration: revised proposals and replies in the thread. A first part was built in M1 on 2026-12-09: a note that names another status for the same ticket brings a new question
 - [ ] Project-level proposals to owners: project drift and uncovered requirements
 - [ ] Weekly consolidation proposals
 - [ ] Export and import as Markdown and YAML, and nightly snapshots

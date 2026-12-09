@@ -122,6 +122,8 @@ class ProposalRow(Base):
     speaker: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Who sent the notes the evidence comes from. Empty when the speaker wrote it themselves.
     noted_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The proposal whose reject note is the evidence here. Empty for any other.
+    follows: Mapped[int | None] = mapped_column(Integer, nullable=True)
     confidence: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -69,6 +69,18 @@ NEXT: dict[ProposalState, frozenset[ProposalState]] = {
 }
 
 
+OPEN = frozenset(
+    {
+        ProposalState.PENDING,
+        ProposalState.SENT,
+        ProposalState.MUTED,
+        ProposalState.ACCEPTED,
+        ProposalState.FAILED,
+    }
+)
+"""The states in which a proposal is still being asked about or carried out."""
+
+
 class ProposalError(Exception):
     """A proposal was asked to do something its state does not allow."""
 
@@ -86,8 +98,15 @@ class StoredProposal:
 
 
 def fingerprint(proposal: Proposal) -> str:
-    """The same ticket, gap and suggested change always give the same value."""
-    parts = (proposal.issue, proposal.gap, proposal.field, proposal.to_value)
+    """The same ticket, gap and suggested change always give the same value.
+
+    A proposal raised by the note on a rejected one is the exception. The
+    person's own note is a new reason to ask, so it counts once for that note
+    even when the same change was asked about before.
+    """
+    parts: tuple[str, ...] = (proposal.issue, proposal.gap, proposal.field, proposal.to_value)
+    if proposal.follows:
+        parts = (*parts, f"follows:{proposal.follows}")
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -106,6 +125,7 @@ def stored_from(row: ProposalRow) -> StoredProposal:
             confidence=row.confidence,
             speaker=row.speaker or "",
             noted_by=row.noted_by or "",
+            follows=row.follows or 0,
         ),
         state=ProposalState(row.state),
         note=row.note,
@@ -144,6 +164,7 @@ class ProposalService:
                 evidence=proposal.evidence,
                 speaker=proposal.speaker or None,
                 noted_by=proposal.noted_by or None,
+                follows=proposal.follows or None,
                 confidence=proposal.confidence,
                 state=ProposalState.PENDING.value,
                 created_at=now,
@@ -170,15 +191,22 @@ class ProposalService:
             return stored_from(row)
 
     def in_state(
-        self, state: ProposalState, *, untouched_since: datetime | None = None
+        self,
+        state: ProposalState,
+        *,
+        untouched_since: datetime | None = None,
+        touched_since: datetime | None = None,
     ) -> list[StoredProposal]:
         """Proposals in one state, oldest first.
 
         With `untouched_since`, only those that have not changed since then.
+        With `touched_since`, only those that have.
         """
         query = select(ProposalRow).where(ProposalRow.state == state.value)
         if untouched_since is not None:
             query = query.where(ProposalRow.updated_at <= untouched_since)
+        if touched_since is not None:
+            query = query.where(ProposalRow.updated_at >= touched_since)
         with self._sessions() as session:
             return [stored_from(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 
@@ -191,6 +219,17 @@ class ProposalService:
         )
         with self._sessions() as session:
             return [stored_from(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+
+    def open_for(self, issue: str, field: str, to_value: str) -> bool:
+        """Whether this change to this ticket is being asked about or carried out right now."""
+        query = select(ProposalRow.id).where(
+            ProposalRow.issue == issue,
+            ProposalRow.field == field,
+            ProposalRow.to_value == to_value,
+            ProposalRow.state.in_([state.value for state in OPEN]),
+        )
+        with self._sessions() as session:
+            return session.scalars(query).first() is not None
 
     def on_message(self, message_ts: str) -> list[StoredProposal]:
         """The proposals one message asks about, in the order they were found."""

@@ -85,11 +85,14 @@ def question(
     """One proposal as a question: the ticket, the words it rests on, and the change.
 
     `notes` names the notes the words come from, such as "Standup notes from
-    Sam", when the person did not write them down themselves.
+    Sam", when the person did not write them down themselves. A proposal that
+    follows a rejected one quotes the note the person wrote with that Reject.
     """
     p = stored.proposal
     title = f"*{p.issue}* {_plain(summary)}" if summary else f"*{p.issue}*"
-    if notes is None:
+    if p.follows:
+        lead = "Your note said"
+    elif notes is None:
         lead = f"{_plain(said_by)} said"
     else:
         who = "you" if said_by == "You" else said_by
@@ -146,6 +149,8 @@ def comment(
     p = stored.proposal
     who = accepted_by or "The person who was asked"
     moved = f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack"
+    if p.follows:
+        return f"{moved}, after writing to the bot: “{p.evidence}”"
     if notes is not None:
         whose = f"{said_by} saying" if said_by else "them saying"
         return f"{moved}. {notes} record {whose}: “{p.evidence}”"
