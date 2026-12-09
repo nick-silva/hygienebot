@@ -267,7 +267,10 @@ class ProposalFlow:
             return await self._too_late(stored)
 
         if accept:
-            self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
+            accepted = self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
+            # Take the buttons away at once. The tracker can take seconds, and
+            # buttons that still look live invite a second press.
+            await self._draw_each([accepted])
             after = await self._apply(stored, by)
         else:
             after = self._proposals.move(

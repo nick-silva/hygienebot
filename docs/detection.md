@@ -2,7 +2,7 @@
 
 Detection is how the bot finds a gap between what someone said and what the tracker shows. One kind of gap is built so far: status drift. This page follows an update from the standup channel to a moved ticket.
 
-Detection and the direct message have been run against a real model, a real Jira site and a real Slack workspace. A button pressed in Slack, a message that asks about several tickets at once, a message read live from the channel and the catch-up from its history have so far been run only against stand-ins.
+Detection, the direct message and each of its buttons have been run against a real model, a real Jira site and a real Slack workspace: a post read live from the channel, one message about two tickets, Accept, Reject with a note, Mute and Unmute. The catch-up from the channel's history, and waiting out an outage, have so far been run only against stand-ins.
 
 ## Reading the standup channel
 
@@ -57,7 +57,7 @@ Everything one update raises for a person reaches them in one direct message. Ea
 
 - **The words come with their author.** The person asked is usually the one who wrote them, and reads "You said". A ticket nobody is assigned goes to the project owner, whose message names the teammate who wrote the words, and so does the comment in Jira. Words longer than 300 characters are cut short in the message, and marked as cut. The comment in Jira keeps them all.
 - **Before asking**, the bot reads each ticket again. One that has already moved is left out, and when none is left nobody is asked. A ticket that cannot be read just then is left out too, and asked about once it can be.
-- **Accept** reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. The bot then adds a comment to the ticket that says who accepted the change and quotes the words it rests on. If the ticket moved while the question waited, the bot changes nothing and says so.
+- **Accept** takes the buttons away at once and says the change is on its way. The bot then reads the ticket once more, moves it, and reads it back to confirm. Only then does the message say it is done. The bot then adds a comment to the ticket that says who accepted the change and quotes the words it rests on. If the ticket moved while the question waited, the bot changes nothing and says so.
 - **Reject** opens a small form that asks what the real status is. The box can be left empty. Sending the form changes nothing in Jira and closes the question for good, and a note, of up to 500 characters, is kept with the proposal and shown in the message. Closing the form without sending it leaves the question open. If Slack cannot show the form, the Reject counts at once, without a note. The bot does not act on a note yet: it does not answer it or learn from it.
 - **Mute** stops the bot asking that person about that ticket. Every open question to them about it is set aside, in whichever message it is, and shows an Unmute button in its place. Nothing changes in Jira. A mute lasts until the person presses Unmute: the questions are then open again, and anything the bot found about the ticket in the meantime is asked. A question that is set aside does not close for want of an answer. A mute is one person's and covers one ticket: muting a kind of suggestion, a project or everything, and a mute that ends by itself, are not built.
 - **An answer changes only its own ticket.** Its buttons give way to the outcome, and the other tickets in the message keep theirs. Two answers given at once still leave the message showing both.

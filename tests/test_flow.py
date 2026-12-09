@@ -119,7 +119,9 @@ async def test_accept_moves_the_ticket_and_says_so(demo_runtime: Runtime) -> Non
             "after writing in standup: \u201cATL-12 is <done>\u201d"
         ]
     }
-    channel, ts, text = world.chat.edits[0]
+    # The buttons go the moment Accept is pressed, before Jira has answered.
+    (_, _, at_once), (channel, ts, text) = world.chat.edits
+    assert at_once == "*ATL-12*: In Progress → Done\nAccepted. Moving ATL-12 in Jira now."
     assert (channel, ts) == ("dm-priya", world.chat.outbox[0].ts)
     assert text == "*ATL-12*: In Progress → Done\nDone. ATL-12 is now Done in Jira."
     assert world.chat.buttons == {}  # The buttons are gone once it is answered.
@@ -128,7 +130,7 @@ async def test_accept_moves_the_ticket_and_says_so(demo_runtime: Runtime) -> Non
     # nothing in Jira. The message is shown as it is now.
     assert "already answered" in await world.flow.decide(sent.id, "priya", accept=True)
     assert len(world.tracker.comments["ATL-12"]) == 1
-    assert [edit[2] for edit in world.chat.edits] == [text, text]
+    assert [edit[2] for edit in world.chat.edits] == [at_once, text, text]
 
 
 async def test_a_move_without_its_comment_still_counts_as_done(
@@ -340,6 +342,36 @@ async def test_a_move_the_tracker_refuses_is_reported_as_failed(demo_runtime: Ru
     assert world.proposals.get(sent.id).state is ProposalState.FAILED
 
 
+async def test_accept_takes_the_buttons_away_before_the_tracker_answers(
+    demo_runtime: Runtime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    move = world.tracker.move_issue
+    seen: list[tuple[str, bool]] = []
+
+    async def slow_move(key: str, to_status: str) -> None:
+        ts = world.chat.outbox[0].ts
+        seen.append((world.shown(ts)[0].text, ts in world.chat.buttons))
+        await move(key, to_status)
+
+    monkeypatch.setattr(world.tracker, "move_issue", slow_move)
+    await world.flow.decide(sent.id, "priya", accept=True)
+
+    assert seen == [("*ATL-12*: In Progress → Done\nAccepted. Moving ATL-12 in Jira now.", False)]
+
+    # Slack being down for that first update does not stop the change.
+    other = await world.asked(REVIEW)
+
+    async def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise PortError("Slack could not be reached.")
+
+    monkeypatch.setattr(world.chat, "update_message", unreachable)
+    outcome = await world.flow.decide(other.id, "priya", accept=True)
+    assert outcome.startswith("Done. ATL-14 is now In Review in Jira. The message in Slack")
+    assert world.tracker.issues["ATL-14"].status == "In Review"
+
+
 # --- muting a ticket --------------------------------------------------------------
 
 REVIEW_12 = replace(DONE, to_value="In Review", evidence="ATL-12 is in review")
@@ -485,7 +517,7 @@ async def test_an_answer_changes_only_its_own_part_of_the_message(demo_runtime: 
         fourteen.text,
     ]
     assert message.ts not in world.chat.buttons
-    assert len(world.chat.edits) == 2
+    assert len(world.chat.edits) == 3  # One for the Reject, two for the Accept.
     assert world.tracker.issues["ATL-14"].status == "In Progress"
 
 
