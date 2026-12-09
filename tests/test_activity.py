@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -117,6 +118,13 @@ def test_a_question_nobody_answered_shows_no_time_to_answer(
     assert "No answer" in text
     assert "7 days" not in text
     assert "Closed for want of an answer</li>" in text
+
+
+def test_words_from_notes_say_whose_notes(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    world.record(replace(DONE, noted_by="sam"))
+
+    assert "From standup notes sent by Sam." in page(demo_runtime)
 
 
 def test_only_the_newest_are_read(demo_runtime: Runtime) -> None:

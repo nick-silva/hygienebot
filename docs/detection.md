@@ -24,7 +24,36 @@ What this does not do yet:
 - A message deleted while the bot was off, before the bot had read it, is still read.
 - After time off, replies are found only in threads that began in the three days before the point the bot resumes from.
 - The three days and the 90 days cannot be changed.
-- Notes pasted in or sent to the bot directly are not read.
+- Notes sent to the bot while it was off are not read. Send them again.
+
+## Notes from a standup held in person
+
+Someone who took notes at a standup can hand them to the bot in two ways:
+
+- **By direct message.** A person on the team list writes the notes to the bot in Slack. The bot reads them 30 seconds after that person's last message, or after the team's quiet period if that is shorter.
+- **From a file.** `hygienebot notes standup.txt` reads a text file, and `hygienebot notes -` reads what is pasted into the terminal.
+
+Each person's lines must start with their name:
+
+```text
+Priya: ATL-12 is done, starting ATL-14
+Sam - ATL-20 is in review
+
+Dana
+- ATL-31 is done
+- waiting on design for ATL-33
+```
+
+- **Who said a line is decided by rule, not by the model.** A line that starts with a teammate's name and a colon or a dash is theirs. So are the lines under it, up to the next blank line or the next name. A name alone on a line heads the lines under it. A Slack mention counts as a name.
+- **A name must point at one person.** The full name from the team list always works. A first name works when only one person on the team has it.
+- **Nothing is guessed.** A line under no name, or under a name the team list does not have, is read for nobody. A line that starts with an unknown name also ends the lines of the person before it, so one person's words are never put to another.
+- **What was not read goes back.** The person who sent the notes gets a reply that lists each person named and how many changes were found for them, then the lines the bot could not put to anyone, with the format to use. The `notes` command prints the same.
+- **The question says where the words come from.** It reads "Standup notes from Sam say you said", and the comment on a moved ticket says the same, because the person asked did not write those words themselves.
+- **Nobody is asked twice.** A change already raised from the channel is not raised again from notes, or the other way round.
+
+Anything a teammate writes to the bot directly is read as notes. A sentence with no name in front comes back with the format to use.
+
+Reading notes by direct message needs a permission that Slack apps created before this feature do not have. The Slack health check says so, and everything else keeps working. [Connections](connections.md) describes how to update the app.
 
 ## Status drift
 
@@ -73,6 +102,7 @@ Three commands run this by hand today, against real connections:
 | --- | --- |
 | `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira |
 | `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
+| `hygienebot notes FILE` | Takes notes from a standup held in person, and asks each owner about what they show |
 | `hygienebot web` | Shows the Activity page: every proposal, who was asked and what became of it |
 | `hygienebot serve` | Stays connected to Slack, reads the standup channel, and acts on each Accept or Reject |
 

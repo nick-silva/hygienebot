@@ -10,14 +10,20 @@ nothing.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from hygienebot.clock import Clock
 from hygienebot.detection.drift import Statement, detect_status_drift
+from hygienebot.detection.notes import Named, attribute
 from hygienebot.ports import ChannelEvent, ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.services.capture import CaptureService
-from hygienebot.services.flow import ANSWER_WITHIN_WORKING_DAYS, ProposalFlow, by_recipient
+from hygienebot.services.flow import (
+    ANSWER_WITHIN_WORKING_DAYS,
+    ProposalFlow,
+    by_recipient,
+    safe_in_chat,
+)
 from hygienebot.services.proposals import ProposalService, ProposalState, StoredProposal
 from hygienebot.services.team import Team
 
@@ -40,6 +46,68 @@ STILL_READING = (
 )
 
 Report = Callable[[str], None]
+
+
+NOTES = "notes:"
+"""What comes before a direct-message channel's id where its messages are stored."""
+NOTES_QUIET = timedelta(seconds=30)
+"""The longest a person who sent notes is kept waiting for them to be read."""
+MOST_LINES_BACK = 10
+LONGEST_LINE_BACK = 200
+
+
+@dataclass(frozen=True)
+class NotesRead:
+    """What became of one set of standup notes."""
+
+    people: tuple[tuple[str, int], ...]
+    """Each person the notes name, by their id in chat, with how many new changes were found."""
+    unknown: tuple[str, ...]
+    """The lines nobody on the team could be put to."""
+
+    @property
+    def found(self) -> int:
+        return sum(count for _who, count in self.people)
+
+
+def notes_summary(read: NotesRead, team: Team, *, chat: bool) -> str:
+    """What to tell the person who sent the notes. With `chat`, made safe for a chat message."""
+
+    def shown(text: str) -> str:
+        return safe_in_chat(text) if chat else text
+
+    lines: list[str] = []
+    if read.people:
+        lines.append("I read your standup notes." if chat else "Read the notes.")
+    for who, count in read.people:
+        name = shown(team.name_of(who) or who)
+        if count == 0:
+            lines.append(f"- {name}: nothing new to ask about.")
+        else:
+            lines.append(f"- {name}: {count} change{'' if count == 1 else 's'} to ask about.")
+    if read.unknown:
+        if read.people:
+            lines.append("")
+            lines.append("I could not tell who said these lines, so I left them out:")
+        else:
+            lines.append("I could not tell who said any of this, so I read none of it:")
+        for line in read.unknown[:MOST_LINES_BACK]:
+            cut = line if len(line) <= LONGEST_LINE_BACK else line[: LONGEST_LINE_BACK - 1] + "…"
+            lines.append(f"- {shown(cut)}")
+        if len(read.unknown) > MOST_LINES_BACK:
+            lines.append(f"- and {len(read.unknown) - MOST_LINES_BACK} more.")
+        first = shown(team.people[0].name) if team.people else "Priya"
+        known = ", ".join(shown(person.name) for person in team.people)
+        lines.append("")
+        lines.append(
+            f"Start a line with a teammate's name, like “{first}: {team.project}-12 is done”, "
+            "and send those lines again."
+        )
+        if known:
+            lines.append(f"The people I know: {known}.")
+    if not lines:
+        lines.append("There was nothing in the notes to read.")
+    return "\n".join(lines)
 
 
 def span(length: timedelta) -> str:
@@ -125,6 +193,9 @@ class StandupReader:
     def heard(self, event: ChannelEvent) -> None:
         """Take in something that happened in a channel, the moment it arrives."""
         message = event.message
+        if event.direct:
+            self._heard_notes(event)
+            return
         if message.channel != self._team.channel:
             return
         if event.kind == "deleted":
@@ -139,6 +210,20 @@ class StandupReader:
             self._report(
                 f"{message.author_id} wrote in the standup channel.{wait if self._quiet else ''}"
             )
+
+    def _heard_notes(self, event: ChannelEvent) -> None:
+        """Keep what a teammate wrote to the bot itself. It is read as standup notes."""
+        message = event.message
+        channel = NOTES + message.channel
+        if event.kind == "deleted":
+            self._capture.remove(channel, message.ts)
+            return
+        if not self._on_the_team(message.author_id, "wrote to the bot"):
+            return
+        if message.at < self._clock.now() - MAX_AGE:
+            return
+        if self._capture.take(replace(message, channel=channel)) == "stored":
+            self._report(f"{message.author_id} wrote to the bot. It is read as standup notes.")
 
     async def catch_up(self, chat: ChatPort) -> int:
         """Fetch what was written in the channel while the bot was not listening.
@@ -172,10 +257,12 @@ class StandupReader:
 
     # --- reading -------------------------------------------------------------------
 
-    async def read(self, speaker: str, text: str) -> int:
+    async def read(self, speaker: str, text: str, *, noted_by: str = "") -> int:
         """One person's update: find what Jira is missing, store it, and ask each owner once.
 
         Each owner gets one message about everything the update raised for them.
+        `noted_by` says who sent the words in, when they come from notes that
+        person took and not from the speaker's own hand.
 
         Returns how many proposals were new. PortError means the tracker or the
         model could not be asked. Nothing is stored in that case, so the same
@@ -216,7 +303,7 @@ class StandupReader:
             if not proposal.to:
                 self._report(f"{line}. Not sent: the ticket's owner is not on the team list.")
                 continue
-            stored = self._proposals.record(proposal)
+            stored = self._proposals.record(replace(proposal, noted_by=noted_by))
             if stored is None:
                 self._report(f"{line}. Not sent: this was asked before.")
                 continue
@@ -224,6 +311,55 @@ class StandupReader:
         # What cannot be sent now stays pending. `send_pending` asks once the trouble is over.
         await self._ask(new, say_unsent=True)
         return len(new)
+
+    async def read_notes(self, taker: str, text: str) -> NotesRead:
+        """Notes one person took for the team: read each named person's lines as their update.
+
+        Who said a line is worked out by rule from the names in the notes, never
+        by the model. Lines no teammate is named for are read for nobody and
+        handed back. `taker` is who sent the notes, or `FROM_A_COMMAND`.
+
+        PortError means the tracker or the model could not be asked. Reading
+        the same notes again later asks nobody twice.
+        """
+        notes = attribute(text, [Named(p.name, p.chat_id) for p in self._team.people])
+        people: list[tuple[str, int]] = []
+        for who, words in notes.said.items():
+            self._report(f"Notes from {taker}: what {who} is noted as saying.")
+            people.append((who, await self.read(who, words, noted_by=taker)))
+        if notes.unknown:
+            count = len(notes.unknown)
+            lines = "1 line" if count == 1 else f"{count} lines"
+            self._report(f"Notes from {taker}: {lines} could not be put to anyone on the team.")
+        return NotesRead(tuple(people), notes.unknown)
+
+    async def read_notes_due(self, chat: ChatPort) -> int:
+        """Read the notes each person sent the bot, once they have gone quiet, and answer them.
+
+        Returns how many sets of notes were read. As with `read_due`, one that
+        cannot be read stays stored and does not hold up the others.
+        """
+        read = 0
+        failed: PortError | None = None
+        quiet = min(self._quiet, NOTES_QUIET)
+        for channel in self._capture.channels_waiting(NOTES):
+            for update in self._capture.due(channel, quiet):
+                try:
+                    result = await self.read_notes(update.author_id, update.text)
+                except PortError as error:
+                    failed = failed or error
+                    continue
+                self._capture.settle(update, proposals=result.found)
+                read += 1
+                try:
+                    await chat.send_direct_message(
+                        update.author_id, notes_summary(result, self._team, chat=True)
+                    )
+                except PortError as error:
+                    self._report(f"Could not tell {update.author_id} how their notes went: {error}")
+        if failed is not None:
+            raise failed
+        return read
 
     async def read_due(self) -> int:
         """Read the update of each person who has gone quiet. Returns how many were read.
@@ -320,6 +456,7 @@ class StandupReader:
                     self._tidy(now)
                     self._sweep_at = now + SWEEP_EVERY
                 await self.read_due()
+                await self.read_notes_due(chat)
             except PortError as error:
                 if self._reading.failed(error, now):
                     self._say("Held up.", error, KEPT)
@@ -361,14 +498,14 @@ class StandupReader:
                     self._report(f"{_change(stored)}. Not sent yet: {failed}")
         return problem
 
-    def _on_the_team(self, author_id: str) -> bool:
+    def _on_the_team(self, author_id: str, did: str = "wrote in the standup channel") -> bool:
         if self._team.knows(author_id):
             return True
         if author_id not in self._strangers:
             # Said once for each person, not for every message they write.
             self._strangers.add(author_id)
             self._report(
-                f"{author_id} wrote in the standup channel but is not on the team list, "
+                f"{author_id} {did} but is not on the team list, "
                 "so what they write is not kept or read. `hygienebot team set` adds people."
             )
         return False

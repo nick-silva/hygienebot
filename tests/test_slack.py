@@ -93,10 +93,12 @@ def test_the_manifest_asks_for_socket_mode_and_only_the_permissions_in_use() -> 
         "im:write",
         "channels:history",
         "groups:history",
+        "im:history",
     ]
     assert manifest["settings"]["event_subscriptions"]["bot_events"] == [
         "message.channels",
         "message.groups",
+        "message.im",
     ]
     assert manifest["settings"]["interactivity"] == {"is_enabled": True}
     assert manifest["settings"]["socket_mode_enabled"] is True
@@ -301,7 +303,7 @@ async def test_a_bot_token_slack_refuses_says_what_to_do(
 
 async def test_a_missing_permission_is_named(slack: tuple[FakeSlack, SlackChat]) -> None:
     fake, chat = slack
-    fake.scopes = "chat:write,commands,channels:history,groups:history"
+    fake.scopes = "chat:write,commands,channels:history,groups:history,im:history"
     health = await chat.check()
 
     assert health.status is HealthStatus.FAILING
@@ -309,6 +311,19 @@ async def test_a_missing_permission_is_named(slack: tuple[FakeSlack, SlackChat])
     assert health.fix is not None
     assert "hygienebot slack manifest" in health.fix
     assert fake.methods() == ["auth.test"]
+
+
+async def test_an_app_from_before_notes_still_works_and_says_what_is_off(
+    slack: tuple[FakeSlack, SlackChat],
+) -> None:
+    fake, chat = slack
+    fake.scopes = "chat:write,im:write,channels:history,groups:history"
+    health = await chat.check()
+
+    assert health.status is HealthStatus.OK
+    assert "Socket Mode connects." in health.summary
+    assert "cannot yet read standup notes sent to it by direct message" in health.summary
+    assert "hygienebot slack manifest" in health.summary
 
 
 async def test_permissions_are_not_judged_when_slack_does_not_list_them(
@@ -653,6 +668,10 @@ def test_a_message_a_person_wrote_arrives_as_posted() -> None:
         channel=CHANNEL, author_id=MEMBER, text="ATL-1 is done", ts=time_ts(NINE), at=NINE
     )
     assert channel_event(written) == ChannelEvent("posted", message)
+    # The same words written to the bot itself are marked as such.
+    to_the_bot = channel_event({**written, "channel_type": "im"})
+    assert to_the_bot == ChannelEvent("posted", message, direct=True)
+    assert channel_event({**written, "channel_type": "channel"}) == ChannelEvent("posted", message)
     # A reply in a thread, a reply also sent to the channel, and a file with words
     # are all a person writing.
     assert channel_event({**written, "thread_ts": time_ts(NINE - minutes(5))}) is not None

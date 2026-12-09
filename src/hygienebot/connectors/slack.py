@@ -25,7 +25,7 @@ from slack_sdk.socket_mode.response import SocketModeResponse
 from slack_sdk.web import SlackResponse
 
 from hygienebot.connectors.base import Health
-from hygienebot.connectors.slack_manifest import BOT_SCOPES
+from hygienebot.connectors.slack_manifest import BOT_SCOPES, NOTES_SCOPE
 from hygienebot.ports import (
     ChannelEvent,
     ChannelMessage,
@@ -64,6 +64,11 @@ REINSTALL = "Reinstall the app to the workspace, then use the new bot token."
 UPDATE_MANIFEST = (
     "Run `hygienebot slack manifest`, paste the result into the app's App Manifest page, "
     "reinstall the app to the workspace, then test again."
+)
+NO_NOTES = (
+    "The app cannot yet read standup notes sent to it by direct message. To switch that on, "
+    "run `hygienebot slack manifest`, paste the result into the app's App Manifest page, "
+    "and reinstall the app."
 )
 FIX_SOCKET_MODE = (
     "On the app's Basic Information page, create an app-level token with the "
@@ -298,6 +303,7 @@ def channel_event(event: object) -> ChannelEvent | None:
     channel = event.get("channel")
     if not isinstance(channel, str):
         return None
+    direct = event.get("channel_type") == "im"
     subtype = event.get("subtype")
     if subtype == "message_deleted":
         ts = event.get("deleted_ts")
@@ -305,16 +311,16 @@ def channel_event(event: object) -> ChannelEvent | None:
         if not isinstance(ts, str) or at is None:
             return None
         gone = ChannelMessage(channel=channel, author_id="", text="", ts=ts, at=at)
-        return ChannelEvent("deleted", gone)
+        return ChannelEvent("deleted", gone, direct)
     if subtype == "message_changed":
         message = written(channel, event.get("message"))
         # Slack also reports a change when it adds a link preview or counts a
         # reply. Only a change with an edit time is the author's own.
         if message is None or message.changed_at is None:
             return None
-        return ChannelEvent("edited", message)
+        return ChannelEvent("edited", message, direct)
     message = written(channel, event)
-    return None if message is None else ChannelEvent("posted", message)
+    return None if message is None else ChannelEvent("posted", message, direct)
 
 
 def granted_scopes(response: SlackResponse) -> set[str] | None:
@@ -519,7 +525,9 @@ class SlackChat:
 
         granted = granted_scopes(who)
         missing = [scope for scope in BOT_SCOPES if granted is not None and scope not in granted]
-        if missing:
+        # An app installed before the bot read notes sent to it still does everything else.
+        no_notes = missing == [NOTES_SCOPE]
+        if missing and not no_notes:
             return Health.failing(
                 "Slack accepted the bot token, but the app is missing a permission: "
                 f"{', '.join(missing)}.",
@@ -533,9 +541,12 @@ class SlackChat:
                 f"The bot token works, but Socket Mode did not connect. {error}",
                 FIX_SOCKET_MODE,
             )
-        return Health.ok(
+        connected = (
             f"Connected to {_field(who, 'team')} as {_field(who, 'user')}. Socket Mode connects."
         )
+        if no_notes:
+            return Health.ok(f"{connected} {NO_NOTES}")
+        return Health.ok(connected)
 
     # --- internals -------------------------------------------------------------
 

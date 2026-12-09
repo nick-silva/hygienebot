@@ -79,6 +79,8 @@ class ChannelEvent:
 
     kind: Literal["posted", "edited", "deleted"]
     message: ChannelMessage
+    direct: bool = False
+    """It happened in a person's direct messages with the bot, not in a channel."""
 
 
 @dataclass(frozen=True)

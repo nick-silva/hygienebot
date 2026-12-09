@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import Callable, Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -259,6 +261,40 @@ def test_standup_reads_one_update_by_hand(
 
     runtime = install.open(install.settings)
     assert len(runtime.proposals.in_state(ProposalState.SENT)) == 1
+
+
+def test_notes_from_a_file_are_read_and_summed_up(
+    install: Install, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install.save_team()
+    notes = tmp_path / "standup.txt"
+    notes.write_text("Tuesday\nPriya: ATL-12 is done.\nBob: ATL-99 is done.\n", encoding="utf-8")
+
+    assert cli.main(["notes", str(notes)]) == 0
+
+    out = capsys.readouterr().out
+    assert "ATL-12: In Progress -> Done. Asked priya by direct message." in out
+    assert "Read the notes." in out
+    assert "1 change to ask about." in out
+    assert "- Bob: ATL-99 is done." in out
+    (sent,) = install.chat.outbox
+    assert "The standup notes say you said" in sent.text
+
+    assert cli.main(["notes", str(tmp_path / "missing.txt")]) == 2
+    assert "The notes could not be read (FileNotFoundError)." in capsys.readouterr().out
+
+
+def test_notes_can_be_pasted(
+    install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install.save_team()
+    monkeypatch.setattr("sys.stdin", io.StringIO("nothing with a name in it\n"))
+
+    assert cli.main(["notes", "-"]) == 0
+
+    out = capsys.readouterr().out
+    assert "I could not tell who said any of this, so I read none of it:" in out
+    assert install.chat.outbox == []
 
 
 def test_standup_says_what_stopped_it(install: Install, capsys: pytest.CaptureFixture[str]) -> None:

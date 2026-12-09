@@ -134,8 +134,11 @@ The app asks for the permissions today's features need and no more:
 | `im:write` | Open a direct message with one person. |
 | `channels:history` | Read messages in public channels the bot was added to. |
 | `groups:history` | Read messages in private channels the bot was added to. |
+| `im:history` | Read standup notes a person sends the bot by direct message. |
 
 It also switches on Socket Mode. The bot opens the connection to Slack itself, so Slack never needs an address to reach the bot. When a later feature needs another permission, the manifest changes and the health check names what is missing.
+
+An app created before the bot read notes by direct message lacks `im:history` and the `message.im` event. The bot still works without them, and the health check says that notes by direct message are off. To switch them on, run `hygienebot slack manifest`, paste the manifest into the app's App Manifest page, save, and reinstall the app when Slack asks. The tokens stay the same.
 
 ### 2. Install it and collect two tokens
 

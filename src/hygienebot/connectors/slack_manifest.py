@@ -25,10 +25,13 @@ BOT_SCOPES: dict[str, str] = {
     "im:write": "Open a direct message with one person.",
     "channels:history": "Read messages in public channels the bot was added to.",
     "groups:history": "Read messages in private channels the bot was added to.",
+    "im:history": "Read standup notes a person sends the bot by direct message.",
 }
+NOTES_SCOPE = "im:history"
+"""The one permission older installs lack. Without it only notes by direct message are off."""
 
 # What the bot asks Slack to tell it about, over the connection it opens.
-BOT_EVENTS: tuple[str, ...] = ("message.channels", "message.groups")
+BOT_EVENTS: tuple[str, ...] = ("message.channels", "message.groups", "message.im")
 
 
 def build_manifest(name: str = DEFAULT_NAME) -> dict[str, Any]:

@@ -66,6 +66,10 @@ class Extraction(BaseModel):
     claims: list[ClaimOut] = Field(default_factory=list)
 
 
+FROM_A_COMMAND = "command"
+"""Who took the notes, when they were handed to the bot on the command line."""
+
+
 @dataclass(frozen=True)
 class Statement:
     """One person's update: who said it, and the words."""
@@ -80,7 +84,9 @@ class Proposal:
 
     `to` is the person asked, and `speaker` the person whose words are the
     evidence. They differ when a ticket with no assignee goes to the project
-    owner. An empty `speaker` is not known.
+    owner. An empty `speaker` is not known. `noted_by` is set when the words
+    come from notes someone took for the team: it is the person who sent the
+    notes, or `FROM_A_COMMAND` when they were given on the command line.
     """
 
     issue: str
@@ -92,6 +98,7 @@ class Proposal:
     evidence: str
     confidence: str
     speaker: str = ""
+    noted_by: str = ""
 
 
 def _squash(text: str) -> str:

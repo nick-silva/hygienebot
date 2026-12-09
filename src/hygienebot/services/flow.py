@@ -61,6 +61,9 @@ def _plain(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+safe_in_chat = _plain
+
+
 def _shortened(words: str) -> str:
     if len(words) <= LONGEST_QUOTE:
         return words
@@ -76,13 +79,24 @@ def by_recipient(proposals: Sequence[StoredProposal]) -> list[list[StoredProposa
     return list(groups.values())
 
 
-def question(stored: StoredProposal, summary: str | None, said_by: str = "You") -> str:
-    """One proposal as a question: the ticket, the words it rests on, and the change."""
+def question(
+    stored: StoredProposal, summary: str | None, said_by: str = "You", notes: str | None = None
+) -> str:
+    """One proposal as a question: the ticket, the words it rests on, and the change.
+
+    `notes` names the notes the words come from, such as "Standup notes from
+    Sam", when the person did not write them down themselves.
+    """
     p = stored.proposal
     title = f"*{p.issue}* {_plain(summary)}" if summary else f"*{p.issue}*"
+    if notes is None:
+        lead = f"{_plain(said_by)} said"
+    else:
+        who = "you" if said_by == "You" else said_by
+        lead = f"{_plain(notes)} say {_plain(who)} said"
     return (
         f"{title}\n"
-        f"{_plain(said_by)} said: “{_plain(_shortened(p.evidence))}”\n"
+        f"{lead}: “{_plain(_shortened(p.evidence))}”\n"
         f"Jira says *{_plain(p.from_value)}*. Move it to *{_plain(p.to_value)}*?"
     )
 
@@ -118,14 +132,23 @@ def outcome(stored: StoredProposal) -> str:
             return "Waiting for an answer."
 
 
-def comment(stored: StoredProposal, accepted_by: str | None, said_by: str | None = None) -> str:
+def comment(
+    stored: StoredProposal,
+    accepted_by: str | None,
+    said_by: str | None = None,
+    notes: str | None = None,
+) -> str:
     """What the bot writes on a ticket it moved: the change, who said yes, and the words.
 
-    `said_by` names whoever wrote the words, when that was not the person who accepted.
+    `said_by` names whoever the words are from, when that was not the person
+    who accepted. `notes` names the notes they were taken down in, if any.
     """
     p = stored.proposal
     who = accepted_by or "The person who was asked"
     moved = f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack"
+    if notes is not None:
+        whose = f"{said_by} saying" if said_by else "them saying"
+        return f"{moved}. {notes} record {whose}: “{p.evidence}”"
     if said_by is None:
         return f"{moved}, after writing in standup: “{p.evidence}”"
     return f"{moved}. {said_by} wrote in standup: “{p.evidence}”"
@@ -385,7 +408,8 @@ class ProposalFlow:
             )
         try:
             await self._tracker.add_comment(
-                p.issue, comment(stored, self._name_of(by), self._writer(stored))
+                p.issue,
+                comment(stored, self._name_of(by), self._writer(stored), self._notes(stored)),
             )
         except PortError as error:
             # The ticket did move, which is what was asked for. Only the note is missing.
@@ -401,6 +425,14 @@ class ProposalFlow:
             return None
         return self._name_of(p.speaker) or "A teammate"
 
+    def _notes(self, stored: StoredProposal) -> str | None:
+        """What to call the notes a proposal's words come from. None when there are none."""
+        p = stored.proposal
+        if not p.noted_by:
+            return None
+        taker = self._name_of(p.noted_by)
+        return f"Standup notes from {taker}" if taker else "The standup notes"
+
     def _compose(
         self, items: Sequence[tuple[StoredProposal, str | None, bool]]
     ) -> tuple[str, list[MessagePart]]:
@@ -413,7 +445,9 @@ class ProposalFlow:
             parts.append(MessagePart(f"{len(items)} suggestions from standup."))
         for stored, summary, still_open in items:
             if still_open:
-                asked = question(stored, summary, self._writer(stored) or "You")
+                asked = question(
+                    stored, summary, self._writer(stored) or "You", self._notes(stored)
+                )
                 parts.append(MessagePart(asked, _buttons(stored)))
             elif stored.state is ProposalState.MUTED:
                 back = ChatAction(UNMUTE, "Unmute", str(stored.id))

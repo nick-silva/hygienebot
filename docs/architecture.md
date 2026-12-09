@@ -58,7 +58,7 @@ One SQLite file in write-ahead-logging mode, through SQLAlchemy, with Alembic mi
 | `secrets` | Encrypted tokens and keys |
 | `events` | Append-only history |
 | `proposals` | Each change put to a person, and what became of it |
-| `channel_messages` | What the team wrote in the standup channel, until it is read and for 90 days after it was written |
+| `channel_messages` | What the team wrote in the standup channel, and notes sent to the bot directly, until read and for 90 days after they were written |
 
 Datetimes are stored in UTC and always come back timezone-aware. A naive datetime is refused.
 

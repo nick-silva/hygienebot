@@ -33,7 +33,7 @@
       <td colspan="6">
         <details>
           <summary>Evidence and history</summary>
-          <p><strong>{{ row.said_by }} said:</strong> <q>{{ row.evidence }}</q></p>
+          <p><strong>{{ row.said_by }} said:</strong> <q>{{ row.evidence }}</q>{% if row.source %} <span class="tag">{{ row.source }}</span>{% endif %}</p>
           {% if row.note %}<p><strong>{{ row.note_label }}:</strong> {{ row.note }}</p>{% endif %}
           <ol class="steps">
             {% for step in row.steps %}

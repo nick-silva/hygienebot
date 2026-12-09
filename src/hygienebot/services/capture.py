@@ -205,6 +205,20 @@ class CaptureService:
             )
             return int(count or 0)
 
+    def channels_waiting(self, prefix: str) -> list[str]:
+        """The channels whose name starts this way that hold a message not yet read."""
+        with self._sessions() as session:
+            found = session.scalars(
+                select(ChannelMessageRow.channel)
+                .where(
+                    ChannelMessageRow.channel.startswith(prefix, autoescape=True),
+                    ChannelMessageRow.state == MessageState.WAITING.value,
+                )
+                .distinct()
+                .order_by(ChannelMessageRow.channel)
+            ).all()
+            return list(found)
+
     # --- how far the channel's history has been taken in -------------------------
 
     def position(self, channel: str) -> datetime | None:

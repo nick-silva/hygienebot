@@ -45,6 +45,7 @@ from hygienebot.datahome.migrate import head_revision
 from hygienebot.datahome.secrets import SecretKeyError, generate_key
 from hygienebot.demo import DEFAULT_SCENARIO, open_demo_runtime, start_demo
 from hygienebot.detection import Proposal, score
+from hygienebot.detection.drift import FROM_A_COMMAND
 from hygienebot.detection.run import detect_in_scenario
 from hygienebot.gpuguard import (
     GUARDED_RUN_ENV,
@@ -66,7 +67,7 @@ from hygienebot.scenarios.schema import Scenario
 from hygienebot.services.connections import ConnectionView
 from hygienebot.services.flow import ACCEPT, MUTE, REJECT, REJECT_NOTE, UNMUTE, ProposalFlow
 from hygienebot.services.proposals import ProposalError
-from hygienebot.services.standup import StandupReader
+from hygienebot.services.standup import StandupReader, notes_summary
 from hygienebot.services.team import (
     DEFAULT_QUIET_SECONDS,
     LONGEST_QUIET_SECONDS,
@@ -567,6 +568,34 @@ def run_standup(args: argparse.Namespace) -> int:
         runtime.close()
 
 
+def run_notes(args: argparse.Namespace) -> int:
+    """Take notes someone took at a standup, and ask each owner about what they show."""
+    try:
+        if args.file == "-":
+            text = sys.stdin.read()
+        else:
+            text = Path(args.file).read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        say(f"The notes could not be read ({type(error).__name__}).")
+        return EXIT_USAGE
+    runtime = open_runtime(Settings.from_env())
+    try:
+        live = live_parts(runtime)
+        if live is None:
+            return 1
+        read = asyncio.run(live.reader.read_notes(FROM_A_COMMAND, text))
+        say()
+        say(notes_summary(read, live.team, chat=False))
+        return 0
+    except PortError as error:
+        say(f"Stopped. {error}")
+        if error.fix:
+            say(f"Fix: {error.fix}")
+        return 1
+    finally:
+        runtime.close()
+
+
 async def follow(reader: StandupReader, chat: ChatPort, *, pause: float = TICK_SECONDS) -> None:
     """Do the bot's standing work, round after round, until it is stopped."""
     while True:
@@ -904,6 +933,14 @@ def build_parser() -> argparse.ArgumentParser:
     web.add_argument("--host", help=f"address on this machine (default {DEFAULT_HOST})")
     web.add_argument("--port", type=int, help=f"port (default {DEFAULT_PORT}, or HYGIENEBOT_PORT)")
     web.set_defaults(handler=run_web)
+
+    notes = commands.add_parser(
+        "notes", help="check notes taken at a standup against Jira and ask each owner"
+    )
+    notes.add_argument(
+        "file", help="a text file where each person's lines start with their name, or - to paste"
+    )
+    notes.set_defaults(handler=run_notes)
 
     serve = commands.add_parser("serve", help="stay connected to Slack and act on each answer")
     serve.add_argument(

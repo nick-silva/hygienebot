@@ -95,6 +95,7 @@ class ActivityView:
     tone: str
     answered_after: str
     said_by: str
+    source: str
     evidence: str
     note: str
     note_label: str
@@ -135,6 +136,10 @@ def activity_view(activity: Activity, name_of: Callable[[str], str | None]) -> A
     stored = activity.stored
     p = stored.proposal
     outcome, tone = OUTCOMES[stored.state]
+    source = ""
+    if p.noted_by:
+        taker = name_of(p.noted_by)
+        source = f"From standup notes sent by {taker}." if taker else "From standup notes."
     return ActivityView(
         id=stored.id,
         found_at=activity.found_at,
@@ -147,6 +152,7 @@ def activity_view(activity: Activity, name_of: Callable[[str], str | None]) -> A
         tone=tone,
         answered_after=format_wait(activity.answered_after),
         said_by=person(p.speaker or p.to),
+        source=source,
         evidence=p.evidence,
         note=stored.note or "",
         note_label="Their note" if stored.state is ProposalState.REJECTED else "Note",

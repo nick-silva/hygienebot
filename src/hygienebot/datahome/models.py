@@ -120,6 +120,8 @@ class ProposalRow(Base):
     evidence: Mapped[str] = mapped_column(Text, nullable=False)
     # Whose words the evidence is. Empty for proposals stored before this was kept.
     speaker: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Who sent the notes the evidence comes from. Empty when the speaker wrote it themselves.
+    noted_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     confidence: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
