@@ -64,7 +64,7 @@ from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.scenarios.schema import Scenario
 from hygienebot.services.connections import ConnectionView
-from hygienebot.services.flow import ACCEPT, REJECT, REJECT_NOTE, ProposalFlow
+from hygienebot.services.flow import ACCEPT, MUTE, REJECT, REJECT_NOTE, UNMUTE, ProposalFlow
 from hygienebot.services.proposals import ProposalError
 from hygienebot.services.standup import StandupReader
 from hygienebot.services.team import (
@@ -507,6 +507,7 @@ def live_parts(runtime: Runtime, *, quiet: int | None = None) -> Live | None:
         runtime.proposals,
         cast(ChatPort, chat),
         cast(TrackerPort, tracker),
+        runtime.mutes,
         name_of=team.name_of,
     )
     reader = StandupReader(
@@ -573,6 +574,10 @@ def run_serve(args: argparse.Namespace) -> int:
                 answer(value, "accept", user_id, flow.decide(int(value), user_id, accept=True))
             elif action_id == REJECT:
                 answer(value, "reject", user_id, flow.ask_why(int(value), user_id, trigger))
+            elif action_id == MUTE:
+                answer(value, "mute", user_id, flow.mute(int(value), user_id))
+            elif action_id == UNMUTE:
+                answer(value, "unmute", user_id, flow.unmute(int(value), user_id))
 
         def on_form(form_id: str, value: str, user_id: str, written: str) -> None:
             if form_id != REJECT_NOTE or not value.isdigit():

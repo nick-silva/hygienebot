@@ -131,6 +131,18 @@ class ProposalRow(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
 
 
+class MuteRow(Base):
+    """One person's wish not to be asked about one ticket. It lasts until they take it back."""
+
+    __tablename__ = "mutes"
+    __table_args__ = (UniqueConstraint("person", "issue", name="uq_mutes_person_issue"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    person: Mapped[str] = mapped_column(String(120), nullable=False)
+    issue: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False)
+
+
 class ChannelMessageRow(Base):
     """One message a person wrote in the standup channel.
 

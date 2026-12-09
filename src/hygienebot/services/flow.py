@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import NamedTuple
 
 from hygienebot.ports import (
@@ -19,6 +20,7 @@ from hygienebot.ports import (
     PortError,
     TrackerPort,
 )
+from hygienebot.services.mutes import MuteService
 from hygienebot.services.proposals import (
     ProposalError,
     ProposalService,
@@ -28,6 +30,8 @@ from hygienebot.services.proposals import (
 
 ACCEPT = "proposal.accept"
 REJECT = "proposal.reject"
+MUTE = "proposal.mute"
+UNMUTE = "proposal.unmute"
 REJECT_NOTE = "proposal.reject.note"
 """The form that takes a note with a Reject."""
 ANSWER_WITHIN_WORKING_DAYS = 5
@@ -106,6 +110,8 @@ def outcome(stored: StoredProposal) -> str:
             return f"I could not move {p.issue}. {stored.note or ''}".rstrip()
         case ProposalState.ACCEPTED:
             return f"Accepted. Moving {p.issue} in Jira now."
+        case ProposalState.MUTED:
+            return f"Muted. I won't ask you about {p.issue} until you unmute it."
         case ProposalState.UNSENT:
             return f"I could not send this question, so I left {p.issue} as it is."
         case _:
@@ -157,6 +163,7 @@ def _buttons(stored: StoredProposal) -> tuple[ChatAction, ...]:
     return (
         ChatAction(ACCEPT, "Accept", value, primary=True),
         ChatAction(REJECT, "Reject", value),
+        ChatAction(MUTE, "Mute", value),
     )
 
 
@@ -166,12 +173,14 @@ class ProposalFlow:
         proposals: ProposalService,
         chat: ChatPort,
         tracker: TrackerPort,
+        mutes: MuteService,
         *,
         name_of: Callable[[str], str | None] = lambda _chat_id: None,
     ) -> None:
         self._proposals = proposals
         self._chat = chat
         self._tracker = tracker
+        self._mutes = mutes
         self._name_of = name_of
         # Answers arrive on several threads at once. Messages are drawn one at a
         # time, so two drawings of the same message cannot land out of order.
@@ -181,8 +190,9 @@ class ProposalFlow:
         """Ask one person about their proposals, in one message with buttons for each.
 
         Each ticket is read again first, and one that has caught up by itself
-        is not asked about. A proposal that could not be sent stays pending, to
-        be sent later, and `problem` says why.
+        is not asked about. Neither is a ticket the person muted: its proposal
+        waits until they unmute it. A proposal that could not be sent stays
+        pending, to be sent later, and `problem` says why.
         """
         if len({stored.proposal.to for stored in proposals}) > 1:
             raise ValueError("One message goes to one person.")
@@ -191,6 +201,9 @@ class ProposalFlow:
         problem: PortError | None = None
         for stored in proposals:
             p = stored.proposal
+            if self._mutes.has(p.to, p.issue):
+                now[stored.id] = self._proposals.move(stored.id, ProposalState.MUTED, actor="bot")
+                continue
             try:
                 issue = await self._tracker.get_issue(p.issue)
             except PortError as error:
@@ -251,14 +264,7 @@ class ProposalFlow:
         if by != p.to:
             raise ProposalError("Only the person who was asked can answer this.")
         if stored.state is not ProposalState.SENT:
-            # The message still showed its buttons: it was drawn before an answer
-            # landed, or could not be updated when the question closed. Show it as
-            # it is now. An answer still being carried out shows itself when done.
-            if stored.state is not ProposalState.ACCEPTED:
-                await self._draw(stored)
-            if stored.state is ProposalState.EXPIRED:
-                return outcome(stored)
-            return f"This was already answered ({stored.state.value})."
+            return await self._too_late(stored)
 
         if accept:
             self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
@@ -267,12 +273,49 @@ class ProposalFlow:
             after = self._proposals.move(
                 proposal_id, ProposalState.REJECTED, actor=by, note=_tidy_note(note)
             )
-        try:
-            await self._draw(after)
-        except PortError as error:
-            # The answer stands. The message catches up at the next press on it.
-            return f"{outcome(after)} The message in Slack could not be updated. {error}"
-        return outcome(after)
+        return self._with(outcome(after), await self._draw_each([after]))
+
+    async def mute(self, proposal_id: int, by: str) -> str:
+        """Stop asking this person about this ticket, until they say otherwise.
+
+        Every open question to them about the ticket is set aside, in whichever
+        message it is, and gets a button that takes the mute back.
+        """
+        stored = self._proposals.get(proposal_id)
+        p = stored.proposal
+        if by != p.to:
+            raise ProposalError("Only the person who was asked can answer this.")
+        if stored.state is not ProposalState.SENT:
+            return await self._too_late(stored)
+        self._mutes.add(by, p.issue)
+        muted = []
+        for other in self._proposals.about(by, p.issue, ProposalState.SENT):
+            try:
+                muted.append(self._proposals.move(other.id, ProposalState.MUTED, actor=by))
+            except ProposalError:
+                continue  # Answered at the same moment. That answer stands.
+        said = outcome(replace(stored, state=ProposalState.MUTED))
+        return self._with(said, await self._draw_each(muted))
+
+    async def unmute(self, proposal_id: int, by: str) -> str:
+        """Take a mute back. Each question it set aside is open again, as it was."""
+        stored = self._proposals.get(proposal_id)
+        p = stored.proposal
+        if by != p.to:
+            raise ProposalError("Only the person who was asked can answer this.")
+        if stored.state is not ProposalState.MUTED:
+            return await self._too_late(stored)
+        self._mutes.remove(by, p.issue)
+        back = []
+        for other in self._proposals.about(by, p.issue, ProposalState.MUTED):
+            # One found while the ticket was muted was never asked. It is asked now.
+            to = ProposalState.SENT if other.message_ts else ProposalState.PENDING
+            try:
+                back.append(self._proposals.move(other.id, to, actor=by))
+            except ProposalError:
+                continue
+        said = f"Unmuted. I can ask you about {p.issue} again."
+        return self._with(said, await self._draw_each(back))
 
     async def expire(self, due: Sequence[StoredProposal]) -> Batch:
         """Close each question that went unanswered for too long, and take away its buttons.
@@ -288,13 +331,37 @@ class ProposalFlow:
                 closed.append(self._proposals.move(stored.id, ProposalState.EXPIRED, actor="bot"))
             except ProposalError:
                 continue  # Answered at the last moment.
+        return Batch(closed, await self._draw_each(closed))
+
+    async def _too_late(self, stored: StoredProposal) -> str:
+        """A press on a button that should no longer be there.
+
+        The message was drawn before an answer landed, or could not be updated
+        when the question closed. Show it as it is now. An answer still being
+        carried out shows itself when done.
+        """
+        if stored.state is not ProposalState.ACCEPTED:
+            await self._draw(stored)
+        if stored.state in (ProposalState.EXPIRED, ProposalState.MUTED):
+            return outcome(stored)
+        return f"This was already answered ({stored.state.value})."
+
+    async def _draw_each(self, changed: Sequence[StoredProposal]) -> PortError | None:
+        """Show each message these proposals are in, once. The first failure comes back."""
         problem: PortError | None = None
-        for stored in {stored.message_ts: stored for stored in closed}.values():
+        for stored in {stored.message_ts: stored for stored in changed}.values():
             try:
                 await self._draw(stored)
             except PortError as error:
                 problem = problem or error
-        return Batch(closed, problem)
+        return problem
+
+    @staticmethod
+    def _with(said: str, problem: PortError | None) -> str:
+        if problem is None:
+            return said
+        # What was asked for stands. The message catches up at the next press on it.
+        return f"{said} The message in Slack could not be updated. {problem}"
 
     async def _apply(self, stored: StoredProposal, by: str) -> StoredProposal:
         p = stored.proposal
@@ -345,6 +412,9 @@ class ProposalFlow:
             if still_open:
                 asked = question(stored, summary, self._writer(stored) or "You")
                 parts.append(MessagePart(asked, _buttons(stored)))
+            elif stored.state is ProposalState.MUTED:
+                back = ChatAction(UNMUTE, "Unmute", str(stored.id))
+                parts.append(MessagePart(_answered(stored), (back,)))
             else:
                 parts.append(MessagePart(_answered(stored)))
         return "\n\n".join(part.text for part in parts), parts

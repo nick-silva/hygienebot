@@ -30,6 +30,8 @@ class ProposalState(StrEnum):
     FAILED = "failed"
     EXPIRED = "expired"
     """Nobody answered in the time allowed. Nothing was changed."""
+    MUTED = "muted"
+    """The person asked not to hear about this ticket. It waits until they take that back."""
     UNSENT = "unsent"
     """It could not be shown to anyone in the time allowed. Nothing was changed."""
 
@@ -37,7 +39,12 @@ class ProposalState(StrEnum):
 # Where each state may go next. Anything else is a bug, and is refused.
 NEXT: dict[ProposalState, frozenset[ProposalState]] = {
     ProposalState.PENDING: frozenset(
-        {ProposalState.SENT, ProposalState.RESOLVED, ProposalState.UNSENT}
+        {
+            ProposalState.SENT,
+            ProposalState.RESOLVED,
+            ProposalState.UNSENT,
+            ProposalState.MUTED,
+        }
     ),
     ProposalState.SENT: frozenset(
         {
@@ -45,8 +52,11 @@ NEXT: dict[ProposalState, frozenset[ProposalState]] = {
             ProposalState.REJECTED,
             ProposalState.RESOLVED,
             ProposalState.EXPIRED,
+            ProposalState.MUTED,
         }
     ),
+    # Taking a mute back puts a proposal where it was: asked, or still to be asked.
+    ProposalState.MUTED: frozenset({ProposalState.SENT, ProposalState.PENDING}),
     ProposalState.ACCEPTED: frozenset(
         {ProposalState.APPLIED, ProposalState.FAILED, ProposalState.RESOLVED}
     ),
@@ -166,6 +176,16 @@ class ProposalService:
         query = select(ProposalRow).where(ProposalRow.state == state.value)
         if untouched_since is not None:
             query = query.where(ProposalRow.updated_at <= untouched_since)
+        with self._sessions() as session:
+            return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
+
+    def about(self, recipient: str, issue: str, state: ProposalState) -> list[StoredProposal]:
+        """One person's proposals about one ticket that are in this state, oldest first."""
+        query = select(ProposalRow).where(
+            ProposalRow.recipient == recipient,
+            ProposalRow.issue == issue,
+            ProposalRow.state == state.value,
+        )
         with self._sessions() as session:
             return [_stored(row) for row in session.scalars(query.order_by(ProposalRow.id))]
 

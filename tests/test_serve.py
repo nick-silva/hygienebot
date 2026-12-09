@@ -175,6 +175,32 @@ def test_serve_takes_a_note_with_a_reject(
     assert install.tracker.issues["ATL-12"].status == "In Progress"
 
 
+def test_serve_mutes_and_unmutes_a_ticket(
+    install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install.save_team()
+    chat, clock = install.chat, install.clock
+
+    async def one_morning(reader: StandupReader, _chat: ChatPort, **_options: Any) -> None:
+        await reader.tick(chat)
+        written = chat.post_as("priya", CHANNEL, "ATL-12 is done.", at=clock.now())
+        chat.tell(ChannelEvent("posted", written))
+        clock.advance(timedelta(seconds=DEFAULT_QUIET_SECONDS))
+        await reader.tick(chat)
+        await asyncio.to_thread(chat.press, "proposal.mute", "1", "priya", "t1")
+        assert [button.label for button in chat.buttons[chat.outbox[0].ts]] == ["Unmute"]
+        await asyncio.to_thread(chat.press, "proposal.unmute", "1", "priya", "t2")
+        assert len(chat.buttons[chat.outbox[0].ts]) == 3
+
+    monkeypatch.setattr(cli, "follow", one_morning)
+    assert cli.main(["serve"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Proposal 1, mute by priya: Muted. I won't ask you about ATL-12 until" in out
+    assert "Proposal 1, unmute by priya: Unmuted. I can ask you about ATL-12 again." in out
+    assert install.tracker.issues["ATL-12"].status == "In Progress"
+
+
 def test_serve_can_be_given_a_quiet_period_for_one_run(
     install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

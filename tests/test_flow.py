@@ -17,8 +17,10 @@ from hygienebot.services.flow import (
     ACCEPT,
     LONGEST_NOTE,
     LONGEST_QUOTE,
+    MUTE,
     REJECT,
     REJECT_NOTE,
+    UNMUTE,
     ProposalFlow,
 )
 from hygienebot.services.proposals import ProposalError, ProposalState, StoredProposal
@@ -54,10 +56,12 @@ class World:
             workflow={"In Progress": ["In Review", "Done"], "In Review": ["Done"], "Done": []},
         )
         self.proposals = runtime.proposals
+        self.mutes = runtime.mutes
         self.flow = ProposalFlow(
             runtime.proposals,
             self.chat,
             self.tracker,
+            runtime.mutes,
             name_of={"priya": "Priya Nair", "sam": "Sam Lee"}.get,
         )
 
@@ -94,6 +98,7 @@ async def test_the_owner_is_asked_with_the_quote_and_two_buttons(demo_runtime: R
     assert [(b.id, b.label, b.value) for b in buttons] == [
         (ACCEPT, "Accept", str(sent.id)),
         (REJECT, "Reject", str(sent.id)),
+        (MUTE, "Mute", str(sent.id)),
     ]
     assert sent.message_ts == f"{message.channel}/{message.ts}"
 
@@ -153,7 +158,7 @@ async def test_someone_without_a_name_on_the_team_list_is_not_named(
     demo_runtime: Runtime,
 ) -> None:
     world = World(demo_runtime)
-    world.flow = ProposalFlow(world.proposals, world.chat, world.tracker)
+    world.flow = ProposalFlow(world.proposals, world.chat, world.tracker, world.mutes)
     sent = await world.asked()
     await world.flow.decide(sent.id, "priya", accept=True)
     (written,) = world.tracker.comments["ATL-12"]
@@ -186,7 +191,7 @@ async def test_reject_asks_for_a_note_and_keeps_what_was_written(demo_runtime: R
     assert form.text == "*ATL-12*: In Progress → Done"
     # Nothing is decided until the form is sent. Closing it leaves the question open.
     assert world.proposals.get(sent.id).state is ProposalState.SENT
-    assert len(world.chat.buttons[world.chat.outbox[0].ts]) == 2
+    assert len(world.chat.buttons[world.chat.outbox[0].ts]) == 3
 
     outcome = await world.flow.decide(
         sent.id, "priya", accept=False, note="  Still with <QA>,\n until Friday. "
@@ -335,6 +340,94 @@ async def test_a_move_the_tracker_refuses_is_reported_as_failed(demo_runtime: Ru
     assert world.proposals.get(sent.id).state is ProposalState.FAILED
 
 
+# --- muting a ticket --------------------------------------------------------------
+
+REVIEW_12 = replace(DONE, to_value="In Review", evidence="ATL-12 is in review")
+
+
+async def test_mute_sets_every_open_question_about_the_ticket_aside(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    done, other = await world.asked_together(DONE, REVIEW)
+    review = await world.asked(REVIEW_12)  # The same ticket, in a second message.
+    one, two = world.chat.outbox
+
+    outcome = await world.flow.mute(done.id, "priya")
+
+    assert outcome == "Muted. I won't ask you about ATL-12 until you unmute it."
+    assert world.mutes.has("priya", "ATL-12")
+    assert world.proposals.get(done.id).state is ProposalState.MUTED
+    assert world.proposals.get(review.id).state is ProposalState.MUTED
+    assert world.proposals.get(other.id).state is ProposalState.SENT  # Another ticket.
+    _header, twelve, fourteen = world.shown(one.ts)
+    assert twelve.text == f"*ATL-12*: In Progress → Done\n{outcome}"
+    assert [(b.id, b.label, b.value) for b in twelve.actions] == [(UNMUTE, "Unmute", str(done.id))]
+    assert len(fourteen.actions) == 3
+    (again,) = world.shown(two.ts)
+    assert [b.id for b in again.actions] == [UNMUTE]
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+
+    # A question set aside does not close for want of an answer.
+    assert await world.flow.expire([world.proposals.get(done.id)]) == ([], None)
+    # A second press on a button drawn before the mute shows the message as it is.
+    assert await world.flow.decide(done.id, "priya", accept=True) == outcome
+    assert world.tracker.issues["ATL-12"].status == "In Progress"
+
+
+async def test_a_muted_ticket_is_not_asked_about(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    await world.flow.mute(sent.id, "priya")
+
+    (after,), problem = await world.flow.send([world.record(REVIEW_12)])
+
+    assert (after.state, problem) == (ProposalState.MUTED, None)
+    assert len(world.chat.outbox) == 1
+    # Sam is not held to Priya's mute.
+    theirs = world.record(replace(DONE, to="sam", to_value="Blocked"))
+    (asked,), _ = await world.flow.send([theirs])
+    assert asked.state is ProposalState.SENT
+
+
+async def test_unmute_opens_the_questions_again(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    await world.flow.mute(sent.id, "priya")
+    (found_meanwhile,), _ = await world.flow.send([world.record(REVIEW_12)])
+
+    outcome = await world.flow.unmute(sent.id, "priya")
+
+    assert outcome == "Unmuted. I can ask you about ATL-12 again."
+    assert not world.mutes.has("priya", "ATL-12")
+    assert world.proposals.get(sent.id).state is ProposalState.SENT
+    (question,) = world.shown(world.chat.outbox[0].ts)
+    assert OPEN in question.text
+    assert [b.id for b in question.actions] == [ACCEPT, REJECT, MUTE]
+    # What was found while the ticket was muted was never asked. It is owed now.
+    assert world.proposals.get(found_meanwhile.id).state is ProposalState.PENDING
+    # The question can be answered as if it had never been set aside.
+    assert await world.flow.decide(sent.id, "priya", accept=True) == (
+        "Done. ATL-12 is now Done in Jira."
+    )
+    # An Unmute button drawn before that changes nothing now.
+    assert "already answered" in await world.flow.unmute(sent.id, "priya")
+
+
+async def test_a_mute_belongs_to_the_person_who_was_asked(demo_runtime: Runtime) -> None:
+    world = World(demo_runtime)
+    sent = await world.asked()
+    with pytest.raises(ProposalError, match="Only the person who was asked"):
+        await world.flow.mute(sent.id, "sam")
+    assert not world.mutes.has("sam", "ATL-12")
+    await world.flow.mute(sent.id, "priya")
+    with pytest.raises(ProposalError, match="Only the person who was asked"):
+        await world.flow.unmute(sent.id, "sam")
+    assert world.mutes.has("priya", "ATL-12")
+    # Muting twice is one mute, and taking it back twice is none.
+    assert world.mutes.add("priya", "ATL-12") is False
+    assert world.mutes.remove("priya", "ATL-12") is True
+    assert world.mutes.remove("priya", "ATL-12") is False
+
+
 # --- one message for several proposals --------------------------------------------
 
 
@@ -356,10 +449,12 @@ async def test_one_message_asks_about_everything_for_one_person(demo_runtime: Ru
     assert [(b.id, b.value) for b in twelve.actions] == [
         (ACCEPT, str(first.id)),
         (REJECT, str(first.id)),
+        (MUTE, str(first.id)),
     ]
     assert [(b.id, b.value) for b in fourteen.actions] == [
         (ACCEPT, str(second.id)),
         (REJECT, str(second.id)),
+        (MUTE, str(second.id)),
     ]
     # A notification shows the same words.
     assert message.text == "\n\n".join(part.text for part in (header, twelve, fourteen))
@@ -378,7 +473,7 @@ async def test_an_answer_changes_only_its_own_part_of_the_message(demo_runtime: 
     header, twelve, fourteen = world.shown(message.ts)
     assert header.text == "2 suggestions from standup."
     assert OPEN in twelve.text  # Still a question, with its buttons.
-    assert len(twelve.actions) == 2
+    assert len(twelve.actions) == 3
     assert fourteen == MessagePart(
         "*ATL-14*: In Progress → In Review\n"
         "Left as it is. I won't ask about moving ATL-14 to In Review again."

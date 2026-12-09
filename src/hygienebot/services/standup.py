@@ -59,6 +59,8 @@ def _change(stored: StoredProposal) -> str:
 def _result(stored: StoredProposal) -> str:
     if stored.state is ProposalState.SENT:
         return f"{_change(stored)}. Asked {stored.proposal.to} by direct message."
+    if stored.state is ProposalState.MUTED:
+        return f"{_change(stored)}. Not sent: {stored.proposal.to} muted this ticket."
     return f"{_change(stored)}. Not sent: {stored.note}"
 
 

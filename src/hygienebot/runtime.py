@@ -22,6 +22,7 @@ from hygienebot.datahome.secrets import SecretStore, load_or_create_key
 from hygienebot.services.capture import CaptureService
 from hygienebot.services.connections import ConnectionService
 from hygienebot.services.messages import MessageService
+from hygienebot.services.mutes import MuteService
 from hygienebot.services.proposals import ProposalService
 from hygienebot.services.team import TeamService
 
@@ -42,6 +43,7 @@ class Runtime:
     connections: ConnectionService
     messages: MessageService
     proposals: ProposalService
+    mutes: MuteService
     capture: CaptureService
     team: TeamService
     migration: MigrationResult
@@ -84,6 +86,7 @@ def open_runtime(
         connections.ensure_rows()
         messages = MessageService(sessions, clock)
         proposals = ProposalService(sessions, clock)
+        mutes = MuteService(sessions, clock)
         capture = CaptureService(sessions, clock)
         team = TeamService(sessions, clock)
         if connectors is None:
@@ -105,6 +108,7 @@ def open_runtime(
         connections=connections,
         messages=messages,
         proposals=proposals,
+        mutes=mutes,
         capture=capture,
         team=team,
         migration=migration,

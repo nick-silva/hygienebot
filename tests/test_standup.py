@@ -129,13 +129,18 @@ class World:
 
     def start(self, model: ModelPort | None) -> StandupReader:
         """Start the bot, as for the first time or after it was off."""
+        self.flow = ProposalFlow(
+            self.runtime.proposals,
+            self.chat,
+            self.tracker,
+            self.runtime.mutes,
+            name_of=self.team.name_of,
+        )
         return StandupReader(
             self.team,
             self.runtime.capture,
             self.runtime.proposals,
-            ProposalFlow(
-                self.runtime.proposals, self.chat, self.tracker, name_of=self.team.name_of
-            ),
+            self.flow,
             self.tracker,
             model,
             self.clock,
@@ -245,7 +250,7 @@ async def test_everything_one_update_raises_for_a_person_comes_in_one_message(
     assert message.text.startswith("2 suggestions from standup.")
     assert "Move it to *Done*?" in message.text
     assert "Move it to *In Review*?" in message.text
-    assert len(world.chat.buttons[message.ts]) == 4
+    assert len(world.chat.buttons[message.ts]) == 6
     assert world.said("ATL-") == [
         "ATL-12: In Progress -> Done. Asked priya by direct message.",
         "ATL-14: In Progress -> In Review. Asked priya by direct message.",
@@ -758,6 +763,32 @@ async def test_a_question_closes_even_when_its_message_cannot_be_updated(
     assert world.lines[-1] == "Questions are no longer held up."
     assert world.chat.edits == []
     assert world.runtime.proposals.get(closed.id).state is ProposalState.EXPIRED
+
+
+async def test_a_muted_ticket_is_not_asked_about_until_it_is_unmuted(
+    world: World, clock: FixedClock
+) -> None:
+    flow = world.flow
+    world.say("priya", "ATL-12 is in review.")
+    clock.advance(minutes(6))
+    await world.tick()
+    (first,) = world.runtime.proposals.in_state(ProposalState.SENT)
+    await flow.mute(first.id, "priya")
+
+    world.say("priya", "ATL-12 is done.")
+    clock.advance(minutes(6))
+    await world.tick()
+    assert world.lines[-1] == "ATL-12: In Progress -> Done. Not sent: priya muted this ticket."
+    assert len(world.chat.outbox) == 1
+    assert world.waiting() == 0
+
+    # Unmuted, the first question is open again and the second is asked at last.
+    await flow.unmute(first.id, "priya")
+    assert world.runtime.proposals.get(first.id).state is ProposalState.SENT
+    clock.advance(minutes(2))
+    await world.tick()
+    assert world.lines[-1] == "ATL-12: In Progress -> Done. Asked priya by direct message."
+    assert len(world.chat.outbox) == 2
 
 
 async def test_an_update_can_be_read_by_hand(world: World) -> None:
