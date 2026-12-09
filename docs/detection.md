@@ -13,8 +13,8 @@ With `hygienebot serve` running, the bot follows the team's standup channel.
 - **It waits for the person to finish.** A person's messages are read together, as one update, once that person has written nothing new for the quiet period. That is five minutes unless the team sets another length. Each person is waited for separately, so one slow writer delays nobody else.
 - **An edit counts.** Editing a message before it has been read replaces its words and restarts the wait. A message deleted before it was read is forgotten. Once an update has been read, a later edit or deletion changes nothing.
 - **Stopping the bot loses nothing.** When it starts, and every 15 minutes while it runs, the bot compares the channel's history with what it holds and takes in whatever it missed. The first time it follows a channel it starts from that moment and reads nothing written earlier.
-- **Trouble is waited out.** If the model, Jira or Slack cannot be reached, what was written stays stored. The bot says what is wrong once, then tries again after one minute, after five, and every fifteen minutes from then on. A question that was found but could not be sent is sent once Slack answers again. One update that cannot be read does not hold up the others.
-- **Old words are not acted on.** A message the bot could not read within three days of its writing is given up.
+- **Trouble is waited out.** If the model, Jira or Slack cannot be reached, what was written stays stored. The bot says what is wrong once, then tries again after one minute, after five, and every fifteen minutes from then on. Reading updates and sending questions wait separately, so trouble with one does not stop the other. A question that was found but could not be sent is sent once Slack answers again. One update that cannot be read does not hold up the others.
+- **Old words are not acted on.** A message the bot could not read within three days of its writing is given up. So is a question the bot could not send within three days of finding it, for instance because the person has left the workspace. Nothing changes in Jira, and the same change is not raised again.
 - **Raw text expires.** The words of a message are deleted 90 days after it was written. The quote inside a proposal stays with the proposal.
 
 The quiet period is saved with the rest of the team: add `--quiet-seconds 600` to `hygienebot team set`. To try another length for one run, start the bot with `hygienebot serve --quiet-seconds 20`.
@@ -47,7 +47,7 @@ An update is something a person wrote. It is passed to the model as text to read
 
 ## What happens to a proposal
 
-A proposal is stored the moment it is found, and from then on it moves through fixed states: pending, sent, accepted, applied, or rejected. It can also resolve by itself when the gap closes first, or expire when nobody answers in time. A move that the current state does not allow is refused, and of two moves that arrive at the same moment only the first happens. So a second click on Accept cannot apply a change twice.
+A proposal is stored the moment it is found, and from then on it moves through fixed states: pending, sent, accepted, applied, or rejected. It can also resolve by itself when the gap closes first, expire when nobody answers in time, or end as unsent when it could not be shown to anyone within three days. A move that the current state does not allow is refused, and of two moves that arrive at the same moment only the first happens. So a second click on Accept cannot apply a change twice.
 
 Each proposal carries a fingerprint of its ticket, its kind of gap and the change it suggests. A second proposal with the same fingerprint is not stored, whatever became of the first. Nobody is asked the same thing twice, and a no stays a no.
 

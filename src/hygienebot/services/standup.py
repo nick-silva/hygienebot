@@ -10,6 +10,7 @@ nothing.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from hygienebot.clock import Clock
@@ -30,6 +31,13 @@ RETRY_AFTER = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15)
 """The wait after a first, a second and every later failure in a row."""
 PENDING_GRACE = timedelta(minutes=1)
 """A proposal this new is still being sent by whoever found it."""
+SEND_WITHIN = MAX_AGE
+"""A question that could not be sent within this long is given up, like words not read."""
+
+KEPT = "What people write is kept, and the bot tries again by itself."
+STILL_READING = (
+    f"Updates are still read. The bot tries again by itself, for up to {SEND_WITHIN.days} days."
+)
 
 Report = Callable[[str], None]
 
@@ -52,6 +60,32 @@ def _result(stored: StoredProposal) -> str:
     if stored.state is ProposalState.SENT:
         return f"{_change(stored)}. Asked {stored.proposal.to} by direct message."
     return f"{_change(stored)}. Not sent: {stored.note}"
+
+
+@dataclass
+class _Trouble:
+    """One part of the standing work: whether it is failing, and when to try it again."""
+
+    failures: int = 0
+    retry_at: datetime | None = None
+    problem: str | None = None
+
+    def waiting(self, now: datetime) -> bool:
+        return self.retry_at is not None and now < self.retry_at
+
+    def failed(self, error: PortError, now: datetime) -> bool:
+        """Note a failure. True when the problem is a new one, to be said once."""
+        self.retry_at = now + RETRY_AFTER[min(self.failures, len(RETRY_AFTER) - 1)]
+        self.failures += 1
+        new = str(error) != self.problem
+        self.problem = str(error)
+        return new
+
+    def over(self) -> bool:
+        """Note a success. True when there had been a problem."""
+        had = self.problem is not None
+        self.failures, self.retry_at, self.problem = 0, None, None
+        return had
 
 
 class StandupReader:
@@ -79,9 +113,10 @@ class StandupReader:
         self._report = report
         self._strangers: set[str] = set()
         self._sweep_at: datetime | None = None
-        self._retry_at: datetime | None = None
-        self._failures = 0
-        self._problem: str | None = None
+        self._close_at: datetime | None = None
+        # Reading and asking fail for different reasons, so each waits by itself.
+        self._reading = _Trouble()
+        self._asking = _Trouble()
 
     # --- what arrives ------------------------------------------------------------
 
@@ -225,6 +260,29 @@ class StandupReader:
             raise problem
         return len(waiting)
 
+    def give_up_unsent(self) -> int:
+        """Close each question that could not be sent for too long. Returns how many.
+
+        Such a question would otherwise be tried for ever: its person may have
+        left the workspace, or its ticket may be gone.
+        """
+        days = SEND_WITHIN.days
+        stale = self._proposals.in_state(
+            ProposalState.PENDING, untouched_since=self._clock.now() - SEND_WITHIN
+        )
+        for stored in stale:
+            self._proposals.move(
+                stored.id,
+                ProposalState.UNSENT,
+                actor="bot",
+                note=f"Could not be sent within {days} days.",
+            )
+            self._report(
+                f"{_change(stored)}. Not sent within {days} days, so I gave up on it. "
+                "Nothing was changed."
+            )
+        return len(stale)
+
     async def expire_unanswered(self) -> int:
         """Close each question that went unanswered for too long. Returns how many.
 
@@ -247,26 +305,38 @@ class StandupReader:
     async def tick(self, chat: ChatPort) -> None:
         """One round of the bot's standing work. Call it every few seconds.
 
-        After a failure it waits before trying again, a little longer each time,
-        and says what is wrong once instead of on every try.
+        Reading what people wrote and asking them about it are two pieces of
+        work, and trouble with one does not stop the other. After a failure
+        each waits before trying again, a little longer each time, and says
+        what is wrong once instead of on every try.
         """
         now = self._clock.now()
-        if self._retry_at is not None and now < self._retry_at:
-            return
-        try:
-            if self._sweep_at is None or now >= self._sweep_at:
-                await self.catch_up(chat)
-                self._tidy(now)
-                await self.expire_unanswered()
-                self._sweep_at = now + SWEEP_EVERY
-            await self.send_pending()
-            await self.read_due()
-        except PortError as error:
-            self._held_up(error, now)
-        else:
-            if self._problem is not None:
-                self._report("Working again.")
-            self._failures, self._retry_at, self._problem = 0, None, None
+        if not self._reading.waiting(now):
+            try:
+                if self._sweep_at is None or now >= self._sweep_at:
+                    await self.catch_up(chat)
+                    self._tidy(now)
+                    self._sweep_at = now + SWEEP_EVERY
+                await self.read_due()
+            except PortError as error:
+                if self._reading.failed(error, now):
+                    self._say("Held up.", error, KEPT)
+            else:
+                if self._reading.over():
+                    self._report("Working again.")
+        if not self._asking.waiting(now):
+            try:
+                self.give_up_unsent()
+                await self.send_pending()
+                if self._close_at is None or now >= self._close_at:
+                    await self.expire_unanswered()
+                    self._close_at = now + SWEEP_EVERY
+            except PortError as error:
+                if self._asking.failed(error, now):
+                    self._say("Questions held up.", error, STILL_READING)
+            else:
+                if self._asking.over():
+                    self._report("Questions are no longer held up.")
 
     # --- internals -------------------------------------------------------------------
 
@@ -316,14 +386,8 @@ class StandupReader:
         if error.fix:
             self._report(f"Fix: {error.fix}")
 
-    def _held_up(self, error: PortError, now: datetime) -> None:
-        self._retry_at = now + RETRY_AFTER[min(self._failures, len(RETRY_AFTER) - 1)]
-        self._failures += 1
-        problem = str(error)
-        if problem == self._problem:
-            return
-        self._problem = problem
-        self._report(f"Held up. {problem}")
+    def _say(self, what: str, error: PortError, then: str) -> None:
+        self._report(f"{what} {error}")
         if error.fix:
             self._report(f"Fix: {error.fix}")
-        self._report("What people write is kept, and the bot tries again by itself.")
+        self._report(then)

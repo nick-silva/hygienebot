@@ -30,11 +30,15 @@ class ProposalState(StrEnum):
     FAILED = "failed"
     EXPIRED = "expired"
     """Nobody answered in the time allowed. Nothing was changed."""
+    UNSENT = "unsent"
+    """It could not be shown to anyone in the time allowed. Nothing was changed."""
 
 
 # Where each state may go next. Anything else is a bug, and is refused.
 NEXT: dict[ProposalState, frozenset[ProposalState]] = {
-    ProposalState.PENDING: frozenset({ProposalState.SENT, ProposalState.RESOLVED}),
+    ProposalState.PENDING: frozenset(
+        {ProposalState.SENT, ProposalState.RESOLVED, ProposalState.UNSENT}
+    ),
     ProposalState.SENT: frozenset(
         {
             ProposalState.ACCEPTED,
@@ -51,6 +55,7 @@ NEXT: dict[ProposalState, frozenset[ProposalState]] = {
     ProposalState.REJECTED: frozenset(),
     ProposalState.RESOLVED: frozenset(),
     ProposalState.EXPIRED: frozenset(),
+    ProposalState.UNSENT: frozenset(),
 }
 
 

@@ -93,6 +93,8 @@ def outcome(stored: StoredProposal) -> str:
             return f"I could not move {p.issue}. {stored.note or ''}".rstrip()
         case ProposalState.ACCEPTED:
             return f"Accepted. Moving {p.issue} in Jira now."
+        case ProposalState.UNSENT:
+            return f"I could not send this question, so I left {p.issue} as it is."
         case _:
             return "Waiting for an answer."
 

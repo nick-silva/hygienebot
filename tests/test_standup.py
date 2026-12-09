@@ -29,7 +29,7 @@ from hygienebot.ports import (
 from hygienebot.runtime import Runtime
 from hygienebot.services.flow import ProposalFlow
 from hygienebot.services.proposals import ProposalState
-from hygienebot.services.standup import StandupReader, span
+from hygienebot.services.standup import KEPT, STILL_READING, StandupReader, span
 from hygienebot.services.team import Person, Team
 
 pytestmark = pytest.mark.anyio
@@ -38,7 +38,6 @@ CHANNEL = "C-STANDUP"
 QUIET = timedelta(minutes=5)
 CLAIM = re.compile(r"(ATL-\d+) is (done|in review)")
 STATUS = {"done": "Done", "in review": "In Review"}
-KEPT = "What people write is kept, and the bot tries again by itself."
 
 
 def minutes(count: int) -> timedelta:
@@ -591,13 +590,69 @@ async def test_a_question_that_still_cannot_be_sent_is_tried_again_later(
     await world.tick()
     clock.advance(minutes(2))
     await world.tick()
-    assert world.lines[-2:] == ["Held up. Slack could not be reached.", KEPT]
+    assert world.lines[-2:] == ["Questions held up. Slack could not be reached.", STILL_READING]
+    assert STILL_READING.endswith("for up to 3 days.")
 
     world.chat.sending_down = False
     clock.advance(minutes(1))
     await world.tick()
     assert len(world.chat.outbox) == 1
-    assert world.lines[-1] == "Working again."
+    assert world.lines[-1] == "Questions are no longer held up."
+
+
+async def test_a_question_that_cannot_be_sent_does_not_stop_reading(
+    world: World, clock: FixedClock
+) -> None:
+    # Priya has left the workspace, so nothing can be sent to her any more.
+    world.say("priya", "ATL-12 is done.")
+    del world.chat.members["priya"]
+    clock.advance(minutes(6))
+    await world.tick()
+    clock.advance(minutes(2))
+    await world.tick()
+    assert world.said("Questions held up.") == [
+        "Questions held up. No member with id 'priya' in this workspace."
+    ]
+
+    # Sam's update is read and asked about all the same, at once and every time after.
+    world.say("sam", "ATL-20 is done.")
+    clock.advance(minutes(6))
+    await world.tick()
+    assert [sent.to_user_id for sent in world.chat.outbox] == ["sam"]
+    assert world.waiting() == 0
+    assert not world.said("Held up.")
+    assert len(world.said("Questions held up.")) == 1  # Said once, not on every try.
+
+
+async def test_a_question_nobody_could_be_sent_for_three_days_is_given_up(
+    world: World, clock: FixedClock
+) -> None:
+    world.chat.sending_down = True
+    world.say("priya", "ATL-12 is done.")
+    clock.advance(minutes(6))
+    await world.tick()
+    (pending,) = world.runtime.proposals.in_state(ProposalState.PENDING)
+
+    clock.advance(timedelta(days=2, hours=23))
+    await world.tick()
+    assert world.runtime.proposals.get(pending.id).state is ProposalState.PENDING
+
+    clock.advance(timedelta(hours=2))
+    await world.tick()
+    after = world.runtime.proposals.get(pending.id)
+    assert after.state is ProposalState.UNSENT
+    assert after.note == "Could not be sent within 3 days."
+    assert world.lines[-2:] == [
+        "ATL-12: In Progress -> Done. Not sent within 3 days, so I gave up on it. "
+        "Nothing was changed.",
+        "Questions are no longer held up.",
+    ]
+    # It is not sent once Slack is back, and the same change is not raised again.
+    world.chat.sending_down = False
+    clock.advance(minutes(20))
+    await world.tick()
+    assert world.chat.outbox == []
+    assert await world.reader.read("priya", "ATL-12 is done.") == 0
 
 
 async def test_a_channel_the_bot_cannot_read_is_reported_with_its_fix(
@@ -694,12 +749,13 @@ async def test_a_question_closes_even_when_its_message_cannot_be_updated(
 
     (closed,) = world.runtime.proposals.in_state(ProposalState.EXPIRED)
     assert world.chat.edits == []
-    assert world.said("Held up.") == ["Held up. Slack could not be reached."]
+    assert world.said("Questions held up.") == ["Questions held up. Slack could not be reached."]
+    assert not world.said("Held up.")  # Reading was never in trouble.
     # Once Slack answers again the bot carries on, and closes nothing twice.
     world.chat.updating_down = False
     clock.advance(minutes(1))
     await world.tick()
-    assert world.lines[-1] == "Working again."
+    assert world.lines[-1] == "Questions are no longer held up."
     assert world.chat.edits == []
     assert world.runtime.proposals.get(closed.id).state is ProposalState.EXPIRED
 
