@@ -65,7 +65,15 @@ from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
 from hygienebot.scenarios.schema import Scenario
 from hygienebot.services.connections import ConnectionView
-from hygienebot.services.flow import ACCEPT, MUTE, REJECT, REJECT_NOTE, UNMUTE, ProposalFlow
+from hygienebot.services.flow import (
+    ACCEPT,
+    CHOOSE,
+    MUTE,
+    REJECT,
+    REJECT_NOTE,
+    UNMUTE,
+    ProposalFlow,
+)
 from hygienebot.services.proposals import ProposalError
 from hygienebot.services.standup import StandupReader, notes_summary
 from hygienebot.services.team import (
@@ -622,6 +630,11 @@ def run_serve(args: argparse.Namespace) -> int:
             say(f"Proposal {value}, {what} by {user_id}: {outcome or 'asked for a note.'}")
 
         def on_action(action_id: str, value: str, user_id: str, trigger: str) -> None:
+            if action_id.startswith(CHOOSE):
+                number, _, status = value.partition("|")
+                if number.isdigit() and status:
+                    answer(number, "choose", user_id, flow.choose(int(number), user_id, status))
+                return
             if not value.isdigit():
                 return
             if action_id == ACCEPT:

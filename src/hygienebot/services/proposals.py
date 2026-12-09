@@ -126,6 +126,7 @@ def stored_from(row: ProposalRow) -> StoredProposal:
             speaker=row.speaker or "",
             noted_by=row.noted_by or "",
             follows=row.follows or 0,
+            choices=tuple(row.choices or ()),
         ),
         state=ProposalState(row.state),
         note=row.note,
@@ -165,6 +166,7 @@ class ProposalService:
                 speaker=proposal.speaker or None,
                 noted_by=proposal.noted_by or None,
                 follows=proposal.follows or None,
+                choices=list(proposal.choices) or None,
                 confidence=proposal.confidence,
                 state=ProposalState.PENDING.value,
                 created_at=now,
@@ -263,8 +265,12 @@ class ProposalService:
         note: str | None = None,
         message_ts: str | None = None,
         summary: str | None = None,
+        to_value: str | None = None,
     ) -> StoredProposal:
         """Move a proposal to its next state and record who did it.
+
+        `to_value` replaces the suggested change, when the person asked picked
+        another one. What was suggested first stays in the history.
 
         `message_ts` and `summary` record the message that asks about it, when
         it is sent. Two moves of the same proposal at the same moment, such as
@@ -288,6 +294,11 @@ class ProposalService:
                 values["message_ts"] = message_ts
             if summary is not None:
                 values["summary"] = summary
+            data: dict[str, object] = {"proposal": row.id, "from": current.value}
+            if to_value is not None and to_value != row.to_value:
+                data["suggested"] = row.to_value
+                data["chosen"] = to_value
+                values["to_value"] = to_value
             # Write only if it is still in the state just read. Another thread
             # may have moved it since, and that move stands.
             done = session.execute(
@@ -308,7 +319,7 @@ class ProposalService:
                     actor=actor,
                     kind=f"proposal.{to.value}",
                     subject=row.issue,
-                    data={"proposal": row.id, "from": current.value},
+                    data=data,
                 )
             )
             session.flush()

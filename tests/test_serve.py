@@ -320,3 +320,44 @@ def test_follow_does_one_round_after_another() -> None:
     with pytest.raises(Enough):
         asyncio.run(cli.follow(reader, FakeChat("Example"), pause=0))  # type: ignore[arg-type]
     assert reader.rounds == 3
+
+
+def test_serve_moves_a_ticket_to_the_status_a_person_picks(
+    install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install.save_team()
+    chat, clock = install.chat, install.clock
+    install.tracker.workflow["In Progress"] = ("In Review", "Done")
+    install.tracker.workflow["In Review"] = ("Done",)
+    install.model.script(
+        Extraction,
+        lambda _prompt: {
+            "claims": [
+                {
+                    "issue_key": "ATL-12",
+                    "implied_status": "Done",
+                    "quote": "ATL-12 is done",
+                    "confidence": "medium",
+                }
+            ]
+        },
+    )
+
+    async def one_morning(reader: StandupReader, _chat: ChatPort, **_options: Any) -> None:
+        await reader.tick(chat)
+        written = chat.post_as("priya", CHANNEL, "I think ATL-12 is done.", at=clock.now())
+        chat.tell(ChannelEvent("posted", written))
+        clock.advance(timedelta(seconds=DEFAULT_QUIET_SECONDS))
+        await reader.tick(chat)
+        labels = [button.label for button in chat.buttons[chat.outbox[0].ts]]
+        assert labels == ["Done", "In Review", "None of these", "Mute"]
+        await asyncio.to_thread(chat.press, "proposal.choose.1", "1|In Review", "priya", "t1")
+        await asyncio.to_thread(chat.press, "proposal.choose.9", "1|", "priya", "t2")
+
+    monkeypatch.setattr(cli, "follow", one_morning)
+    assert cli.main(["serve"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Proposal 1, choose by priya: Done. ATL-12 is now In Review in Jira." in out
+    assert out.count("choose by") == 1
+    assert install.tracker.issues["ATL-12"].status == "In Review"

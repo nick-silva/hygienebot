@@ -32,6 +32,10 @@ ACCEPT = "proposal.accept"
 REJECT = "proposal.reject"
 MUTE = "proposal.mute"
 UNMUTE = "proposal.unmute"
+CHOOSE = "proposal.choose"
+"""A press on one status among several. Each button's own id starts with this."""
+MOST_CHOICES = 4
+"""Statuses offered in one question: the suggested one, then the first of the others."""
 REJECT_NOTE = "proposal.reject.note"
 """The form that takes a note with a Reject."""
 ANSWER_WITHIN_WORKING_DAYS = 5
@@ -79,6 +83,21 @@ def by_recipient(proposals: Sequence[StoredProposal]) -> list[list[StoredProposa
     return list(groups.values())
 
 
+def choices_of(stored: StoredProposal) -> tuple[str, ...]:
+    """The statuses to offer when the bot is not sure which one the words mean.
+
+    Empty when it is sure, or when the ticket can only move one way. The
+    suggested status comes first.
+    """
+    p = stored.proposal
+    if p.confidence != "medium":
+        return ()
+    others = tuple(status for status in p.choices if status not in (p.to_value, p.from_value))
+    if not others:
+        return ()
+    return (p.to_value, *others)[:MOST_CHOICES]
+
+
 def question(
     stored: StoredProposal, summary: str | None, said_by: str = "You", notes: str | None = None
 ) -> str:
@@ -97,10 +116,16 @@ def question(
     else:
         who = "you" if said_by == "You" else said_by
         lead = f"{_plain(notes)} say {_plain(who)} said"
+    if choices_of(stored):
+        ask = (
+            f"I think that means *{_plain(p.to_value)}*, but I am not sure. Which status is right?"
+        )
+    else:
+        ask = f"Move it to *{_plain(p.to_value)}*?"
     return (
         f"{title}\n"
         f"{lead}: “{_plain(_shortened(p.evidence))}”\n"
-        f"Jira says *{_plain(p.from_value)}*. Move it to *{_plain(p.to_value)}*?"
+        f"Jira says *{_plain(p.from_value)}*. {ask}"
     )
 
 
@@ -188,6 +213,17 @@ def _answered(stored: StoredProposal) -> str:
 
 def _buttons(stored: StoredProposal) -> tuple[ChatAction, ...]:
     value = str(stored.id)
+    choices = choices_of(stored)
+    if choices:
+        # The bot is not sure, so the person picks the status and is not asked yes or no.
+        return (
+            *(
+                ChatAction(f"{CHOOSE}.{place}", status, f"{value}|{status}", primary=place == 0)
+                for place, status in enumerate(choices)
+            ),
+            ChatAction(REJECT, "None of these", value),
+            ChatAction(MUTE, "Mute", value),
+        )
     return (
         ChatAction(ACCEPT, "Accept", value, primary=True),
         ChatAction(REJECT, "Reject", value),
@@ -295,16 +331,47 @@ class ProposalFlow:
             return await self._too_late(stored)
 
         if accept:
-            accepted = self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by)
-            # Take the buttons away at once. The tracker can take seconds, and
-            # buttons that still look live invite a second press.
-            await self._draw_each([accepted])
-            after = await self._apply(stored, by)
+            after = await self._carry_out(
+                self._proposals.move(proposal_id, ProposalState.ACCEPTED, actor=by), by
+            )
         else:
             after = self._proposals.move(
                 proposal_id, ProposalState.REJECTED, actor=by, note=_tidy_note(note)
             )
         return self._with(outcome(after), await self._draw_each([after]))
+
+    async def choose(self, proposal_id: int, by: str, status: str) -> str:
+        """The owner picked a status from those offered. Move the ticket there.
+
+        Picking the suggested status is an Accept. Picking another one changes
+        what the proposal asks for, and the history keeps what was suggested.
+        """
+        stored = self._proposals.get(proposal_id)
+        p = stored.proposal
+        if by != p.to:
+            raise ProposalError("Only the person who was asked can answer this.")
+        if stored.state is not ProposalState.SENT:
+            return await self._too_late(stored)
+        if status == p.to_value:
+            return await self.decide(proposal_id, by, accept=True)
+        if status not in choices_of(stored):
+            raise ProposalError(f"{status} is not one of the statuses that were offered.")
+        accepted = self._proposals.move(
+            proposal_id,
+            ProposalState.ACCEPTED,
+            actor=by,
+            to_value=status,
+            note=f"Chosen in place of {p.to_value}.",
+        )
+        after = await self._carry_out(accepted, by)
+        return self._with(outcome(after), await self._draw_each([after]))
+
+    async def _carry_out(self, accepted: StoredProposal, by: str) -> StoredProposal:
+        """Take the buttons away, then make the accepted change in the tracker."""
+        # At once: the tracker can take seconds, and buttons that still look
+        # live invite a second press.
+        await self._draw_each([accepted])
+        return await self._apply(accepted, by)
 
     async def mute(self, proposal_id: int, by: str) -> str:
         """Stop asking this person about this ticket, until they say otherwise.

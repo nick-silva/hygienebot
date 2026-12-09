@@ -91,6 +91,8 @@ class Proposal:
     notes, or `FROM_A_COMMAND` when they were given on the command line.
     `follows` is the number of the proposal this one answers: the person
     turned that one down with a note, and the note is the evidence here.
+    `choices` are the statuses the ticket could move to when it was found,
+    the suggested one among them.
     """
 
     issue: str
@@ -104,6 +106,7 @@ class Proposal:
     speaker: str = ""
     noted_by: str = ""
     follows: int = 0
+    choices: tuple[str, ...] = ()
 
 
 def _squash(text: str) -> str:
@@ -213,6 +216,7 @@ async def detect_status_drift(
                     evidence=quote,
                     confidence=claim.confidence,
                     speaker=statement.author_id,
+                    choices=tuple(status for status in allowed if status != issue.status),
                 ),
             )
     return list(proposals.values())

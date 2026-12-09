@@ -39,7 +39,7 @@ class ReplyWorld(World):
                     "issue_key": about[1],
                     "implied_status": wanted[1],
                     "quote": wanted[0],
-                    "confidence": "medium",
+                    "confidence": "high",
                 }
             ]
         }

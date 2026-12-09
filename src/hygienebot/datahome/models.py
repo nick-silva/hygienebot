@@ -124,6 +124,8 @@ class ProposalRow(Base):
     noted_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # The proposal whose reject note is the evidence here. Empty for any other.
     follows: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The statuses the ticket could move to when this was found. Empty for older proposals.
+    choices: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     confidence: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
