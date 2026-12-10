@@ -81,6 +81,7 @@ from hygienebot.services.team import (
     LONGEST_QUIET_SECONDS,
     Person,
     Team,
+    go_live_announcement,
 )
 
 STATUS_MARKS = {
@@ -494,19 +495,65 @@ def run_team_set(args: argparse.Namespace) -> int:
                 say(f"Jira has no single person named {name}. Nothing was saved.")
                 return 1
             people.append(Person(name=name, chat_id=chat_id, tracker_id=found.account_id))
+        before = runtime.team.get()
         team = Team(
             project=args.project,
             channel=args.channel,
             owner_chat_id=args.owner,
             people=tuple(people),
             quiet_seconds=args.quiet_seconds,
+            # A new team starts in shadow. One that exists keeps the mode it has.
+            mode="shadow" if before is None else before.mode,
         )
         runtime.team.save(team, actor="team set")
         say(f"Saved: project {team.project}, {len(people)} person(s) matched in Jira.")
+        say(MODE_LINE[team.mode])
         return 0
     except PortError as error:
         say(f"Nothing was saved. {error}")
         return 1
+    finally:
+        runtime.close()
+
+
+MODE_LINE = {
+    "shadow": "The team is in shadow mode: the bot reads and records what it would ask, and "
+    "messages nobody. The Activity page shows what it found. `hygienebot team live` "
+    "switches the asking on.",
+    "live": "The team is live: the bot asks people about what it finds.",
+}
+
+
+def run_team_mode(args: argparse.Namespace) -> int:
+    """Switch the team between shadow, where nobody is messaged, and live."""
+    runtime = open_runtime(Settings.from_env())
+    try:
+        team = runtime.team.get()
+        if team is None:
+            say("No team is set up yet. Run `hygienebot team set` first.")
+            return 1
+        if team.mode == args.mode:
+            say(f"Nothing to change. {MODE_LINE[team.mode]}")
+            return 0
+        if args.mode == "live" and not args.no_announce:
+            chat = runtime.connectors.get("slack")
+            post = getattr(chat, "post_in_channel", None)
+            if post is None:
+                say("Slack is not connected, so the team cannot be told. The team stays in shadow.")
+                return 1
+            label = getattr(runtime.connectors.get("llm"), "label", None)
+            try:
+                asyncio.run(post(team.channel, go_live_announcement(label)))
+            except PortError as error:
+                say(f"The team could not be told, so it stays in shadow. {error}")
+                if error.fix:
+                    say(f"Fix: {error.fix}")
+                return 1
+            say("Told the team in the standup channel what the bot reads and sends.")
+        runtime.team.save(team.model_copy(update={"mode": args.mode}), actor=f"team {args.mode}")
+        say(MODE_LINE[args.mode])
+        say("If `hygienebot serve` is running, stop it and start it again for this to count.")
+        return 0
     finally:
         runtime.close()
 
@@ -655,6 +702,8 @@ def run_serve(args: argparse.Namespace) -> int:
         # Listen first and catch up second, so nothing falls between the two.
         socket = cast(Any, live.chat).listen(on_action, live.reader.heard, on_form)
         say("Listening to the standup channel and for answers in Slack. Ctrl+C stops it.")
+        if live.team.shadow:
+            say(MODE_LINE["shadow"])
         try:
             asyncio.run(follow(live.reader, live.chat))
         except KeyboardInterrupt:
@@ -932,6 +981,17 @@ def build_parser() -> argparse.ArgumentParser:
         f"read (default {DEFAULT_QUIET_SECONDS})",
     )
     team_set.set_defaults(handler=run_team_set)
+    team_live = team_commands.add_parser(
+        "live", help="start asking people, and tell the team in the standup channel"
+    )
+    team_live.add_argument(
+        "--no-announce", action="store_true", help="do not write to the standup channel"
+    )
+    team_live.set_defaults(handler=run_team_mode, mode="live")
+    team_shadow = team_commands.add_parser(
+        "shadow", help="go back to reading and recording only, and message nobody"
+    )
+    team_shadow.set_defaults(handler=run_team_mode, mode="shadow", no_announce=True)
 
     standup = commands.add_parser(
         "standup", help="check one person's standup update against Jira and ask the owner"

@@ -34,6 +34,8 @@ class ProposalState(StrEnum):
     """The person asked not to hear about this ticket. It waits until they take that back."""
     UNSENT = "unsent"
     """It could not be shown to anyone in the time allowed. Nothing was changed."""
+    SHADOW = "shadow"
+    """Found while the team was in shadow mode. Nobody was asked."""
 
 
 # Where each state may go next. Anything else is a bug, and is refused.
@@ -66,6 +68,7 @@ NEXT: dict[ProposalState, frozenset[ProposalState]] = {
     ProposalState.RESOLVED: frozenset(),
     ProposalState.EXPIRED: frozenset(),
     ProposalState.UNSENT: frozenset(),
+    ProposalState.SHADOW: frozenset(),
 }
 
 
@@ -97,16 +100,20 @@ class StoredProposal:
     """The ticket's title, as that message showed it."""
 
 
-def fingerprint(proposal: Proposal) -> str:
+def fingerprint(proposal: Proposal, *, shadow: bool = False) -> str:
     """The same ticket, gap and suggested change always give the same value.
 
     A proposal raised by the note on a rejected one is the exception. The
     person's own note is a new reason to ask, so it counts once for that note
-    even when the same change was asked about before.
+    even when the same change was asked about before. One found in shadow
+    mode is another: it is kept once, and does not stop the same change from
+    being asked about after the team goes live.
     """
     parts: tuple[str, ...] = (proposal.issue, proposal.gap, proposal.field, proposal.to_value)
     if proposal.follows:
         parts = (*parts, f"follows:{proposal.follows}")
+    if shadow:
+        parts = (*parts, "shadow")
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -140,13 +147,17 @@ class ProposalService:
         self._sessions = sessions
         self._clock = clock
 
-    def record(self, proposal: Proposal, *, actor: str = "detector") -> StoredProposal | None:
+    def record(
+        self, proposal: Proposal, *, actor: str = "detector", shadow: bool = False
+    ) -> StoredProposal | None:
         """Store a new proposal. None means this one was raised before, whatever became of it.
 
         That includes a proposal the person rejected: nobody is asked the same
-        thing twice.
+        thing twice. With `shadow` it is stored as found in shadow mode, where
+        it stays: it is never sent.
         """
-        mark = fingerprint(proposal)
+        mark = fingerprint(proposal, shadow=shadow)
+        first = ProposalState.SHADOW if shadow else ProposalState.PENDING
         now = self._clock.now()
         with transaction(self._sessions) as session:
             existing = session.scalars(
@@ -168,7 +179,7 @@ class ProposalService:
                 follows=proposal.follows or None,
                 choices=list(proposal.choices) or None,
                 confidence=proposal.confidence,
-                state=ProposalState.PENDING.value,
+                state=first.value,
                 created_at=now,
                 updated_at=now,
             )
@@ -180,7 +191,12 @@ class ProposalService:
                     actor=actor,
                     kind="proposal.found",
                     subject=proposal.issue,
-                    data={"proposal": row.id, "gap": proposal.gap, "to": proposal.to},
+                    data={
+                        "proposal": row.id,
+                        "gap": proposal.gap,
+                        "to": proposal.to,
+                        "shadow": shadow,
+                    },
                 )
             )
             return stored_from(row)

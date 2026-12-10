@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
@@ -33,6 +34,12 @@ class Team(BaseModel):
     people: tuple[Person, ...] = ()
     quiet_seconds: int = Field(default=DEFAULT_QUIET_SECONDS, ge=0, le=LONGEST_QUIET_SECONDS)
     """How long a person must have written nothing new before their update is read."""
+    mode: Literal["shadow", "live"] = "live"
+    """In shadow the bot reads and records what it would ask, and messages nobody."""
+
+    @property
+    def shadow(self) -> bool:
+        return self.mode == "shadow"
 
     def knows(self, chat_id: str) -> bool:
         """Whether this person in chat is on the team list."""
@@ -74,6 +81,32 @@ class TeamService:
                     actor=actor,
                     kind="team.saved",
                     subject=team.project,
-                    data={"people": len(team.people)},
+                    data={"people": len(team.people), "mode": team.mode},
                 )
             )
+
+
+def go_live_announcement(model: str | None) -> str:
+    """What the bot tells the team in the standup channel when it starts asking.
+
+    `model` names the language model this install uses, as its connection
+    describes itself.
+    """
+    reads_with = (
+        f"the language model this team connected ({model})"
+        if model
+        else ("the language model this team connected")
+    )
+    return "\n".join(
+        [
+            "Hello. I am Hygiene Bot, and from now on I help keep Jira in step with standup.",
+            "- *What I read.* What people on the team list write in this channel, and standup "
+            "notes a teammate sends me directly. I compare it with each person's own tickets.",
+            f"- *Where the words go.* To {reads_with}, together with the titles and statuses "
+            "of that person's tickets. Nowhere else.",
+            "- *What I send.* When someone's words and their ticket disagree, I ask that "
+            "person in a direct message. Nothing changes in Jira until they press Accept.",
+            "- *How to quiet me.* Reject a suggestion and I will not repeat it. Mute a "
+            "ticket and I stop asking about it until you unmute it.",
+        ]
+    )

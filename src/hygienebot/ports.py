@@ -133,6 +133,10 @@ class ChatForm:
 class ChatPort(Protocol):
     async def identity(self) -> ChatIdentity: ...
 
+    async def post_in_channel(self, channel: str, text: str) -> None:
+        """Write one message in a channel the bot is in. The caller chooses the channel."""
+        ...
+
     async def send_direct_message(
         self, user_id: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> SentMessage:

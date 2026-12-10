@@ -406,6 +406,12 @@ class SlackChat:
             to_user_id=user_id, text=text, ts=_field(posted, "ts"), channel=channel_id
         )
 
+    async def post_in_channel(self, channel: str, text: str) -> None:
+        await self._ask(
+            lambda: self._client.chat_postMessage(channel=channel, text=text),
+            BOT_TOKEN_ERRORS | MESSAGE_ERRORS,
+        )
+
     async def update_message(
         self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()
     ) -> None:

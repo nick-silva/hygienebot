@@ -102,7 +102,9 @@ Three commands run this by hand today, against real connections:
 
 | Command | What it does |
 | --- | --- |
-| `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira |
+| `hygienebot team set` | Saves the team's project, its standup channel, and who is who in Slack and Jira. A new team starts in shadow mode |
+| `hygienebot team live` | Switches the asking on, and tells the team in the standup channel what the bot reads and sends |
+| `hygienebot team shadow` | Goes back to reading and recording only |
 | `hygienebot standup --as MEMBER_ID --text "..."` | Takes one person's update, finds what Jira is missing, and asks each ticket's owner |
 | `hygienebot notes FILE` | Takes notes from a standup held in person, and asks each owner about what they show |
 | `hygienebot web` | Shows the Activity page: every proposal, who was asked and what became of it |
@@ -111,6 +113,19 @@ Three commands run this by hand today, against real connections:
 `hygienebot serve` reads the team's standup channel by itself, as described at the top of this page. The `standup` command remains for trying an update by hand: it reads the words at once, with no waiting.
 
 With a local model on a shared graphics card, start the bot as `hygienebot gpu run -- hygienebot serve`, so the card is the bot's for as long as it listens. Started without the guard, the bot still answers buttons and stores what people write. It reads those messages the next time it runs with the model.
+
+## Shadow mode, and going live
+
+A team saved for the first time with `hygienebot team set` starts in shadow mode. In shadow the bot reads and compares exactly as it does live, and messages nobody.
+
+- **What it found is on the Activity page.** Each change it would have asked about is recorded with the ticket, the person, the words and the outcome "Shadow mode: nobody was asked". `hygienebot web` shows the page.
+- **It starts with the last three days.** The first time the bot follows the channel in shadow, it reads what the team wrote there in the three days before, so there is something to judge straight away. A live team is followed from the moment it starts.
+- **Nobody hears from it.** No question is sent, and a person who sends the bot notes gets no reply. Nothing is written to Jira.
+- **Shadow findings do not use up a question.** A change found in shadow is asked about as usual once the team is live and someone says it again. What was said during shadow is not sent afterwards.
+
+`hygienebot team live` switches the asking on. It first writes one message in the standup channel that says what the bot reads, that the words go to the language model the install is connected to, what it sends and to whom, that nothing changes in Jira without Accept, and how to reject or mute. If that message cannot be posted, the team stays in shadow. `--no-announce` goes live without it. `hygienebot team shadow` goes back.
+
+A change of mode counts the next time `hygienebot serve` starts. A team saved before shadow mode existed is live, as it was. There is one team for each install, and the mode is the whole team's: one person cannot be in shadow alone. The announcement has been posted to stand-ins only, not yet to Slack.
 
 ## Measuring it
 

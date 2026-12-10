@@ -156,6 +156,8 @@ def outcome(stored: StoredProposal) -> str:
             return f"Muted. I won't ask you about {p.issue} until you unmute it."
         case ProposalState.UNSENT:
             return f"I could not send this question, so I left {p.issue} as it is."
+        case ProposalState.SHADOW:
+            return "Found in shadow mode, so nobody was asked."
         case _:
             return "Waiting for an answer."
 

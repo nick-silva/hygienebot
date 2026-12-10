@@ -38,6 +38,8 @@ class FakeChat:
         self.missing_scopes = tuple(missing_scopes)
         self.channel_messages: list[ChannelMessage] = []
         self.outbox: list[SentMessage] = []
+        self.posts: list[tuple[str, str]] = []
+        """What the bot itself wrote in a channel, as (channel, text)."""
         # Each message the bot sent, by its `ts`, as it reads now: its parts, and
         # every button still under it, in order.
         self.parts: dict[str, tuple[MessagePart, ...]] = {}
@@ -89,6 +91,9 @@ class FakeChat:
         self.outbox.append(sent)
         self._show(sent.ts, text, parts)
         return sent
+
+    async def post_in_channel(self, channel: str, text: str) -> None:
+        self.posts.append((channel, text))
 
     async def update_message(
         self, channel: str, ts: str, text: str, *, parts: Sequence[MessagePart] = ()

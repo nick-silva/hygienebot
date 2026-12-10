@@ -248,6 +248,13 @@ class StandupReader:
         channel = self._team.channel
         now = self._clock.now()
         position = self._capture.position(channel)
+        if position is None and self._team.shadow:
+            # Shadow mode shows what the bot would have asked about the last few days.
+            position = now - MAX_AGE
+            self._capture.advance(channel, position)
+            self._report(
+                f"Shadow mode: reading the last {MAX_AGE.days} days of the standup channel."
+            )
         if position is None:
             self._capture.advance(channel, now)
             self._report("Following the standup channel from now. Nothing written earlier is read.")
@@ -296,19 +303,26 @@ class StandupReader:
                 "Nothing to ask about: the update matches Jira, or says nothing about a ticket."
             )
         new: list[StoredProposal] = []
+        found_in_shadow = 0
         for proposal in found:
             line = f"{proposal.issue}: {proposal.from_value} -> {proposal.to_value}"
             if not proposal.to:
                 self._report(f"{line}. Not sent: the ticket's owner is not on the team list.")
                 continue
-            stored = self._proposals.record(replace(proposal, noted_by=noted_by))
+            shadow = self._team.shadow
+            stored = self._proposals.record(replace(proposal, noted_by=noted_by), shadow=shadow)
             if stored is None:
-                self._report(f"{line}. Not sent: this was asked before.")
+                before = "found in shadow mode before" if shadow else "asked before"
+                self._report(f"{line}. Not sent: this was {before}.")
+                continue
+            if shadow:
+                found_in_shadow += 1
+                self._report(f"{line}. Shadow mode: {proposal.to} was not asked.")
                 continue
             new.append(stored)
         # What cannot be sent now stays pending. `send_pending` asks once the trouble is over.
         await self._ask(new, say_unsent=True)
-        return len(new)
+        return len(new) + found_in_shadow
 
     async def read_notes(self, taker: str, text: str) -> NotesRead:
         """Notes one person took for the team: read each named person's lines as their update.
@@ -349,6 +363,11 @@ class StandupReader:
                     continue
                 self._capture.settle(update, proposals=result.found)
                 read += 1
+                if self._team.shadow:
+                    self._report(
+                        f"Shadow mode: {update.author_id} was not told how their notes went."
+                    )
+                    continue
                 try:
                     await chat.send_direct_message(
                         update.author_id, notes_summary(result, self._team, chat=True)

@@ -56,6 +56,7 @@ OUTCOMES: dict[ProposalState, tuple[str, str]] = {
     ProposalState.EXPIRED: ("No answer", "not_configured"),
     ProposalState.MUTED: ("Muted", "not_configured"),
     ProposalState.UNSENT: ("Could not be sent", "failing"),
+    ProposalState.SHADOW: ("Shadow mode: nobody was asked", "not_configured"),
 }
 STEPS: dict[ProposalState, str] = {
     ProposalState.PENDING: "Found",
