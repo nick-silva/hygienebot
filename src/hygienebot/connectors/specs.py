@@ -1,4 +1,4 @@
-"""Declarations for the three required connections."""
+"""Declarations for the required connections: a chat system, the tracker and a model."""
 
 from __future__ import annotations
 
@@ -13,6 +13,12 @@ from hygienebot.connectors.ollama import DEFAULT_CONTEXT_TOKENS, SMALLEST_CONTEX
 
 class SlackConfig(BaseModel):
     """Slack needs no settings beyond its two tokens: Socket Mode uses no address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DiscordConfig(BaseModel):
+    """Discord needs no settings beyond its bot token: the gateway uses no address of ours."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -104,6 +110,24 @@ SLACK_SPEC = ConnectorSpec(
     unlocks="Reading standup threads and sending each owner a proposal by direct message.",
 )
 
+DISCORD_SPEC = ConnectorSpec(
+    kind="discord",
+    title="Discord",
+    category=Category.CHAT,
+    required=True,
+    auth_methods=("bot token",),
+    config_model=DiscordConfig,
+    secret_fields=(
+        SecretField(
+            name="bot_token",
+            label="Bot token",
+            help="From the app's Bot page: press Reset Token and copy it.",
+        ),
+    ),
+    capabilities=frozenset({Capability.CHAT_DIRECT_MESSAGE, Capability.CHAT_READ_CHANNEL}),
+    unlocks="Reading the standup channel and sending each owner a proposal by direct message.",
+)
+
 JIRA_SPEC = ConnectorSpec(
     kind="jira",
     title="Jira Cloud",
@@ -141,4 +165,5 @@ LLM_SPEC = ConnectorSpec(
     unlocks="Reading plain-language updates and drafting the wording of each fix.",
 )
 
-REQUIRED_SPECS: tuple[ConnectorSpec, ...] = (SLACK_SPEC, JIRA_SPEC, LLM_SPEC)
+# An install talks to one chat system. Whichever is connected fills that place.
+REQUIRED_SPECS: tuple[ConnectorSpec, ...] = (SLACK_SPEC, DISCORD_SPEC, JIRA_SPEC, LLM_SPEC)

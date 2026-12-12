@@ -61,7 +61,7 @@ def world(tmp_path: Path, clock: FixedClock) -> Iterator[World]:
 def test_every_known_connector_gets_a_row_once(world: World) -> None:
     world.service.ensure_rows()
 
-    assert world.count(ConnectionRow) == 3
+    assert world.count(ConnectionRow) == 4
     views = world.service.views()
     assert [view.kind for view in views] == ["slack", "jira", "llm"]
     assert all(view.status is HealthStatus.NOT_CONFIGURED for view in views)

@@ -50,7 +50,7 @@ def test_doctor_reports_missing_connections_without_showing_the_key(
     assert main(["doctor"]) == 1
 
     out = capsys.readouterr().out
-    assert out.count("[MISSING]") == 3
+    assert out.count("[MISSING]") == 4
     assert "Result: at least one required connection needs attention." in out
     assert "Secret key: new key file" in out
     key = (data_dir / "secret.key").read_text(encoding="ascii").strip()

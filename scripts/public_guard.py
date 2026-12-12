@@ -163,6 +163,10 @@ TOKEN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("slack-token", re.compile(r"\bxoxe\.xox[a-z]-[0-9A-Za-z-]{10,}")),
     ("slack-app-token", re.compile(r"\bxapp-[0-9]+-[0-9A-Za-z-]{10,}")),
     (
+        "discord-bot-token",
+        re.compile(r"\b[MNO][0-9A-Za-z_-]{23,27}\.[0-9A-Za-z_-]{6,7}\.[0-9A-Za-z_-]{27,}"),
+    ),
+    (
         "slack-webhook",
         re.compile(r"hooks\.slack\.com/(?:services|workflows|triggers)/[0-9A-Za-z/_-]{20,}"),
     ),
@@ -353,6 +357,9 @@ GENERIC_SUBDOMAINS = {
 
 ACCOUNT_ID = re.compile(r"(?i)\baccount[_-]?id['\"]?\s*[:=]\s*['\"]?([0-9a-f:-]{20,})")
 SLACK_ID = re.compile(r"\b[TUWCDGB]0[A-Z0-9]{7,10}\b")
+# Discord names every server, channel and person by a long number.
+DISCORD_ID = re.compile(r"(?<![0-9A-Za-z_.-])[0-9]{17,20}(?![0-9A-Za-z_.-])")
+FEWEST_DIGITS_IN_A_REAL_ID = 5
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 
 
@@ -429,6 +436,10 @@ def _personal_findings(line: str) -> list[tuple[str, str]]:
     for match in SLACK_ID.finditer(line):
         if len(set(match.group(0)[1:])) > 2:
             found.append(("slack-id", "a Slack team, channel or user id"))
+    for match in DISCORD_ID.finditer(line):
+        # A made-up id repeats a few digits. A real one does not.
+        if len(set(match.group(0))) >= FEWEST_DIGITS_IN_A_REAL_ID:
+            found.append(("discord-id", "a Discord server, channel or user id"))
     for match in IPV4.finditer(line):
         if _is_public_ipv4(match.group(0)):
             found.append(("ip-address", "a public IP address"))

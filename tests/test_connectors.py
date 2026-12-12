@@ -28,11 +28,11 @@ pytestmark = pytest.mark.anyio
 # --- declarations -----------------------------------------------------------
 
 
-def test_three_connections_are_required_and_nothing_else_is() -> None:
+def test_a_chat_system_the_tracker_and_a_model_are_required_and_nothing_else_is() -> None:
     registry = default_registry()
 
-    assert [spec.kind for spec in registry.required()] == ["slack", "jira", "llm"]
-    assert [spec.kind for spec in registry.specs()] == ["slack", "jira", "llm"]
+    assert [spec.kind for spec in registry.required()] == ["slack", "discord", "jira", "llm"]
+    assert [spec.kind for spec in registry.specs()] == ["slack", "discord", "jira", "llm"]
     assert {spec.category for spec in registry.specs()} == {
         Category.CHAT,
         Category.TRACKER,
@@ -43,7 +43,10 @@ def test_three_connections_are_required_and_nothing_else_is() -> None:
 def test_each_connector_says_what_it_provides_and_unlocks() -> None:
     registry = default_registry()
 
-    assert [s.kind for s in registry.providers_of(Capability.CHAT_DIRECT_MESSAGE)] == ["slack"]
+    assert [s.kind for s in registry.providers_of(Capability.CHAT_DIRECT_MESSAGE)] == [
+        "slack",
+        "discord",
+    ]
     assert [s.kind for s in registry.providers_of(Capability.TRACKER_WRITE)] == ["jira"]
     assert [s.kind for s in registry.providers_of(Capability.MODEL_STRUCTURED_OUTPUT)] == ["llm"]
     for spec in registry.specs():

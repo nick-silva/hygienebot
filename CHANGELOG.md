@@ -12,6 +12,8 @@ Milestone M1 (standup drift), in progress.
 
 ### Added
 
+- Discord as the chat system, in place of Slack. `hygienebot discord setup` prints the steps that create the Discord app, `hygienebot connect discord` takes the bot token, and `hygienebot discord invite` prints the link that adds the bot to a server. `hygienebot doctor` checks the token, that the bot may read message content, that it is in a server and that the gateway connects, and names the fix for each. Questions, buttons, the Reject form, notes by direct message, the go-live announcement and catching up after a stop all work through the same port as Slack. A message holds four questions in Discord, and a Reject whose form cannot be shown within about two seconds counts without a note. An install talks to Slack or Discord, not both, and the Connections list shows the one that is set up. Run against a stand-in only, not yet against Discord itself.
+- The guard and the log redactor know the shape of a Discord bot token.
 - Status-drift detection: the model reads one person's standup update next to their unfinished tickets and any ticket the update names by key, and code checks every answer before it counts.
 - `hygienebot eval` measures detection on scenarios with known answers, using the connected model.
 - Proposals are stored, with a state for each step from found to applied. The same ticket and change is never raised twice, including after a no. An existing database is upgraded on start, after a snapshot.

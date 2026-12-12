@@ -89,7 +89,7 @@ Each dependency is a supply-chain risk and a setup cost, so the list is short.
 | Pydantic | One definition validates settings, scenario files and model output |
 | Anthropic SDK | Anthropic's own client, used only by the adapter for Claude models |
 | Slack SDK | Slack's own client for its Web API and Socket Mode. Pure Python, with no dependencies of its own |
-| httpx2 | One HTTP client for the model server and, later, the tracker: separate time limits for connecting and answering, cancellation, and a test transport. It is the maintained successor to httpx, which the web test client used to need |
+| httpx2 | One HTTP client for the model server and, later, the tracker: separate time limits for connecting and answering, cancellation, and a test transport. It is the maintained successor to httpx, which the web test client used to need. Its `ws` extra adds wsproto, a small pure-Python WebSocket library, for the connection to Discord's gateway. A Discord library would have brought a second HTTP stack (decision D-039) |
 | PyYAML | Scenario files that are pleasant to write by hand |
 
 Development adds pytest, ruff and mypy.

@@ -62,14 +62,14 @@ A clone without the hooks commits and pushes unchecked, so the test suite fails 
 
 What it looks for:
 
-- **Credentials** in the formats this project handles or sits near: Slack tokens of every kind and webhook addresses, Atlassian and Bitbucket tokens, Anthropic, OpenAI, xAI, Groq and Google keys, GitHub, Docker Hub, PyPI, Hugging Face, Notion and Tailscale tokens, AWS access keys, private key blocks, signed web tokens, and the bot's own encryption key format.
+- **Credentials** in the formats this project handles or sits near: Slack tokens of every kind and webhook addresses, Discord bot tokens, Atlassian and Bitbucket tokens, Anthropic, OpenAI, xAI, Groq and Google keys, GitHub, Docker Hub, PyPI, Hugging Face, Notion and Tailscale tokens, AWS access keys, private key blocks, signed web tokens, and the bot's own encryption key format.
 - **Secrets in common shapes**: authorization headers in plain, JSON and recorded-call form, API-key headers, cookies, tokens in query strings, and passwords in addresses and `curl -u` commands.
 - **Random-looking values** assigned to names such as `token`, `secret`, `password` or `key`, in env files, shell lines, Compose files, Dockerfiles, JSON, YAML and code.
 - **Any quoted value** assigned to a password-like name.
 - **Long random-looking strings** with no name at all.
 - **Email addresses**, including URL-encoded ones, except reserved example domains and GitHub noreply addresses.
 - **Paths inside a named home folder**, in Windows, macOS, Linux, Git Bash and WSL form.
-- **Machine names, Slack workspace and Jira site addresses, account ids, Slack ids and public IP addresses.**
+- **Machine names, Slack workspace and Jira site addresses, account ids, Slack ids, Discord ids and public IP addresses.**
 - **Risky files** by name: `.env` files, databases, key and certificate files, network captures, logs and local settings.
 - **Binary and oversized files, and lines too long to review.**
 - **Commit identity**: only GitHub noreply addresses may author, commit or tag.

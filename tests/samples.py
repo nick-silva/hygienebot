@@ -63,6 +63,11 @@ TOKENS: list[tuple[str, str, str]] = [
     ),
     ("private-key", "private key header", _join("-----BEGIN ", "RSA ", "PRIVATE ", "KEY-----")),
     ("fernet-key", "the bot's own key format", _join(_BODY, "0123456", "=")),
+    (
+        "discord-bot-token",
+        "bot token",
+        _join("MTIzNDU2Nzg5", "MDEyMzQ1Njc4", ".", "GaBc", "De", ".", _BODY[:30]),
+    ),
 ]
 
 # A header line is not itself a secret, so the log redactor has no rule for it.
@@ -150,6 +155,7 @@ PERSONAL: list[tuple[str, str, str]] = [
     ),
     ("account-id", "Atlassian account id", _join("accountId: ", "5b10ac8d82e05b22cc7d4ef5")),
     ("slack-id", "Slack team and user ids", _join("team T", "024BE7LD", " user U", "024BE7LH")),
+    ("discord-id", "Discord channel id", _join("channel 1", "0234567890", "12345678")),
     ("ip-address", "public address", _join("connected from 8.8.", "8.8 at noon")),
 ]
 

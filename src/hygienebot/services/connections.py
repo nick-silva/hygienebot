@@ -79,16 +79,16 @@ class ConnectionService:
         with self._sessions() as session:
             rows = {row.kind: row for row in session.scalars(select(ConnectionRow))}
             return [
-                self._view(spec, rows[spec.kind])
+                self._view(spec, rows[spec.kind], self._needed(spec))
                 for spec in self._registry.specs()
-                if spec.kind in rows
+                if spec.kind in rows and self._shown(spec)
             ]
 
     def get(self, kind: str) -> ConnectionView:
         spec = self._registry.get(kind)
         with self._sessions() as session:
             row = session.scalars(select(ConnectionRow).where(ConnectionRow.kind == kind)).one()
-            return self._view(spec, row)
+            return self._view(spec, row, self._needed(spec))
 
     def settings(self, kind: str) -> dict[str, Any]:
         """The settings saved for one connection. Secrets are not among them."""
@@ -164,20 +164,55 @@ class ConnectionService:
                 )
             )
             session.flush()
-            return self._view(spec, row)
+            return self._view(spec, row, self._needed(spec))
 
     async def check_all(self, *, actor: str = "system") -> list[ConnectionView]:
-        return [await self.check(spec.kind, actor=actor) for spec in self._registry.specs()]
+        return [
+            await self.check(spec.kind, actor=actor)
+            for spec in self._registry.specs()
+            if self._shown(spec)
+        ]
 
     def all_required_ok(self) -> bool:
         return all(view.status is HealthStatus.OK for view in self.views() if view.required)
 
+    def _needed(self, spec: ConnectorSpec) -> bool:
+        """Whether the bot cannot work without this connection, as things are set up.
+
+        Where several connectors can fill one place, such as the chat system,
+        the place needs one of them: the ones that are set up, or the first
+        when none is.
+        """
+        if not spec.required:
+            return False
+        same = self._alternatives(spec)
+        set_up = [other for other in same if self._connectors(other.kind) is not None]
+        return spec in set_up if set_up else spec is same[0]
+
+    def _alternatives(self, spec: ConnectorSpec) -> list[ConnectorSpec]:
+        """The required connectors that fill the same place as this one, itself included."""
+        return [
+            other
+            for other in self._registry.specs()
+            if other.required and other.category is spec.category
+        ]
+
+    def _shown(self, spec: ConnectorSpec) -> bool:
+        """False for a connector left unused because another one fills its place."""
+        if not spec.required or self._connectors(spec.kind) is not None:
+            return True
+        return not any(
+            self._connectors(other.kind) is not None for other in self._alternatives(spec)
+        )
+
     async def _run_check(self, spec: ConnectorSpec) -> Health:
         connector = self._connectors(spec.kind)
         if connector is None:
-            return Health.not_configured(
-                NOT_CONNECTED, f"Connect {spec.title} to unlock: {spec.unlocks}"
-            )
+            fix = f"Connect {spec.title} to unlock: {spec.unlocks}"
+            others = [other.title for other in self._alternatives(spec) if other is not spec]
+            if spec.required and others:
+                fix += f" An install uses one of these, not both: {spec.title} or {others[0]}."
+            return Health.not_configured(NOT_CONNECTED, fix)
         try:
             return await connector.check()
         except Exception as error:
@@ -192,11 +227,11 @@ class ConnectionService:
             )
 
     @staticmethod
-    def _view(spec: ConnectorSpec, row: ConnectionRow) -> ConnectionView:
+    def _view(spec: ConnectorSpec, row: ConnectionRow, needed: bool) -> ConnectionView:
         return ConnectionView(
             kind=row.kind,
             title=row.title,
-            required=row.required,
+            required=needed,
             status=HealthStatus(row.status),
             summary=row.summary or "",
             fix=row.fix,

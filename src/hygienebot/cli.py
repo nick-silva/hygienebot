@@ -1,4 +1,4 @@
-"""Command line: `hygienebot demo`, `doctor`, `connect`, `hello`, `slack`, `gpu`, `new-key`.
+"""Command line: `hygienebot demo`, `doctor`, `connect`, `hello`, `slack`, `discord`, `gpu`.
 
 The `demo` and `doctor` reports are written to be pasted into a bug report: they
 pass through the redactor, show a secret only by its source, and write a home
@@ -378,6 +378,74 @@ def run_slack_manifest(args: argparse.Namespace) -> int:
         print(manifest_yaml(manifest), flush=True)
         say("3. Install the app and collect its two tokens. docs/connections.md has the steps.")
     return 0
+
+
+DISCORD_SETUP = """Create the Discord app
+
+1. Open https://discord.com/developers/applications?new_application=true in a
+   browser where you are signed in to Discord. Give the app a name, such as
+   Hygiene Bot, and press Create.
+
+2. Open the Bot page from the menu on the left.
+   - Under Privileged Gateway Intents, switch on Message Content Intent, and
+     save. Without it the bot receives messages with no words in them.
+   - Under Token, press Reset Token and copy the token. Discord shows it once.
+
+3. Give the bot the token, in your own terminal:
+
+   hygienebot connect discord
+
+   The check will say the bot is in no server yet. That is the next step.
+
+4. Add the bot to your server. This prints the link, with the three
+   permissions the bot needs (View Channels, Send Messages, Read Message
+   History):
+
+   hygienebot discord invite
+
+   Open the link, choose the server, and press Authorize. You need the
+   Manage Server permission there.
+
+5. Check it:
+
+   hygienebot doctor
+
+6. Collect the IDs the team needs. In Discord, open User Settings, Advanced,
+   and switch on Developer Mode. Then right-click the standup channel and
+   choose Copy Channel ID, and right-click each person and choose Copy User ID.
+
+docs/connections.md has the same steps with more detail.
+"""
+
+
+def run_discord_setup(_args: argparse.Namespace) -> int:
+    # Printed as it is. It holds no secret, and the redactor has nothing to do here.
+    print(DISCORD_SETUP, end="", flush=True)
+    return 0
+
+
+def run_discord_invite(_args: argparse.Namespace) -> int:
+    runtime = open_runtime(Settings.from_env())
+    try:
+        invite = getattr(runtime.connectors.get("discord"), "invite_url", None)
+        if invite is None:
+            say("Discord is not connected yet. Run `hygienebot connect discord` first.")
+            return 1
+        try:
+            link = asyncio.run(invite())
+        except PortError as error:
+            say(f"The link could not be made. {error}")
+            if error.fix:
+                say(f"Fix: {error.fix}")
+            return 1
+        say("Open this link, choose your server, and press Authorize:")
+        say()
+        # The link holds the app's public ID and no secret. The redactor would
+        # mistake the long number for one.
+        print(link, flush=True)
+        return 0
+    finally:
+        runtime.close()
 
 
 async def send_hello(runtime: Runtime, member_id: str) -> int:
@@ -1077,6 +1145,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="the steps with both (default), only the link, or only the manifest",
     )
     slack_manifest.set_defaults(handler=run_slack_manifest)
+
+    discord = commands.add_parser("discord", help="help with the Discord connection")
+    discord_commands = discord.add_subparsers(dest="discord_command", required=True)
+    discord_setup = discord_commands.add_parser(
+        "setup", help="print the steps that create the Discord app"
+    )
+    discord_setup.set_defaults(handler=run_discord_setup)
+    discord_invite = discord_commands.add_parser(
+        "invite", help="print the link that adds the bot to a server"
+    )
+    discord_invite.set_defaults(handler=run_discord_invite)
 
     new_key = commands.add_parser(
         "new-key", help="print a new secret key for HYGIENEBOT_SECRET_KEY"

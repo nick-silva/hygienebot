@@ -52,7 +52,7 @@ The core loop works end to end and its accuracy is measured.
 - [x] Jira write-back: transition, a comment naming who accepted, confirmation before reporting success
 - [x] Activity page: every proposal and its outcome
 - [ ] Shadow mode and the go-live announcement
-- [ ] Discord as a second chat system behind the chat port, added on 2026-12-12 at the maintainer's request (decision D-039)
+- [ ] Discord as a second chat system behind the chat port, added on 2026-12-12 at the maintainer's request (decision D-039). Built on 2026-12-12 and run against a stand-in only
 - [ ] Simulator v1: five personas, a two-week story, and commands to seed, play a day and reset
 - [ ] Evaluation harness, and the first published accuracy scorecard
 - [ ] Model bake-off: the scenario set on two or three local models, to choose the test model
@@ -63,6 +63,7 @@ The core loop works end to end and its accuracy is measured.
 - [ ] Create five alias accounts in Slack and Jira, and authorize the simulator once as each persona
 - [ ] Write 10 to 15 hard cases from experience
 - [ ] Play the two-week story as an engineer and judge every proposal
+- [ ] Create a Discord app and a test server, and run the loop there once
 
 **Done when** precision is 90% or more and recall 70% or more on the drift scenarios with the local model, the story has been played hands-on, and the scorecard is published.
 

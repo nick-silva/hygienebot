@@ -81,11 +81,19 @@ A connection's settings live in the `connections` table and its secrets in the `
 
 The Slack connector uses Slack's own Python library for the Web API. It can say who the bot is, send a direct message, and check both of the app's tokens and its permissions. The app itself is created from a manifest the bot generates, so each workspace owns its app and its tokens. Its health check opens a Socket Mode connection, waits for Slack's greeting and closes it, which proves the path events will later travel. The checks have been run against a real workspace, and the automated tests use a stand-in for Slack's Web API. The connector can also hold a Socket Mode connection open, pass on what arrives over it, and read a channel's recent history. [Connections](connections.md) has the setup steps.
 
+## Discord
+
+The Discord connector fills the same chat port. It calls Discord's HTTP API with the HTTP client the bot already has, and holds one connection to Discord's gateway on a thread of its own: a greeting, a sign-in, a heartbeat, and a resume when the connection has to be replaced. A connection that stops answering heartbeats is taken for dead and replaced. The connector asks for messages in servers, direct messages and message content, and for nothing else.
+
+A message is built from parts, each a text followed by its buttons in rows of five. A button's id and value travel in the one name Discord keeps for a button. Discord takes one answer to a press, within three seconds, so the connector gives each press to a worker thread and answers it itself: with the form, if the bot asks for one within about two seconds, and with a plain acknowledgement otherwise. It has been run against a stand-in and a local WebSocket server, not against Discord.
+
+An install has one chat connection. The chat place is required, and whichever of Slack and Discord is set up fills it; the other is left out of the Connections list.
+
 ## The listener
 
 `hygienebot serve` is the bot at work. It has two halves that share the database and nothing else.
 
-The Socket Mode connection runs on its own threads. Each event is acknowledged to Slack first. A message, an edit or a deletion in the standup channel is then written to `channel_messages` and nothing more, so taking a message in never waits on a model. A pressed button is carried out there and then, because it needs only Slack and Jira.
+The chat connection, Socket Mode for Slack or the gateway for Discord, runs on its own threads. Each event is acknowledged to the chat system first. A message, an edit or a deletion in the standup channel is then written to `channel_messages` and nothing more, so taking a message in never waits on a model. A pressed button is carried out there and then, because it needs only the chat system and Jira.
 
 The main thread does the standing work in rounds, a few seconds apart: compare the channel's history with what is stored, send any question that could not be sent earlier, and read the update of each person who has gone quiet. Reading is where the model is called, one update at a time. A failure in a round is reported once and retried later, with a longer wait after each failure in a row. [Detection](detection.md) describes the rules.
 

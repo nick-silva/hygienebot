@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from hygienebot.config import ENV_PREFIX, ConfigError
 from hygienebot.connectors.anthropic_model import AnthropicModel
 from hygienebot.connectors.base import Connector, ConnectorSpec, Health
+from hygienebot.connectors.discord import DiscordChat
 from hygienebot.connectors.jira import JiraTracker
 from hygienebot.connectors.ollama import (
     DEFAULT_BASE_URL,
@@ -28,7 +29,7 @@ from hygienebot.connectors.ollama import (
 from hygienebot.connectors.openai_compatible import OPENAI_BASE_URL, OpenAICompatibleModel
 from hygienebot.connectors.registry import ConnectorRegistry
 from hygienebot.connectors.slack import APP_TOKEN_PREFIX, BOT_TOKEN_PREFIX, SlackChat
-from hygienebot.connectors.specs import SLACK_SPEC, JiraConfig, LlmConfig
+from hygienebot.connectors.specs import DISCORD_SPEC, SLACK_SPEC, JiraConfig, LlmConfig
 from hygienebot.datahome.secrets import SecretKeyError
 from hygienebot.gpuguard import GpuBusyError, GpuGuard, guard_file_path, load_guard_config
 from hygienebot.ports import PortError
@@ -180,6 +181,19 @@ def build_slack(_config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
     return SlackChat(secrets["bot_token"], secrets["app_token"])
 
 
+def build_discord(_config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
+    # The app's pages show three values that look alike. Only the bot token has
+    # three parts with dots between. The message never repeats the value.
+    if secrets["bot_token"].count(".") != 2:
+        variable = env_name(DISCORD_SPEC.kind, "bot_token")
+        return Misconfigured(
+            f"The value in {variable} is not a Discord bot token.",
+            "A bot token has three parts with dots between them. Copy it from the app's "
+            "Bot page with Reset Token. The Client Secret and the Public Key are other values.",
+        )
+    return DiscordChat(secrets["bot_token"])
+
+
 def build_jira(config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
     assert isinstance(config, JiraConfig)  # noqa: S101 - the registry pairs kind and settings
     return JiraTracker(
@@ -191,6 +205,7 @@ def build_jira(config: BaseModel, secrets: Secrets, _env: Env) -> Connector:
 
 
 BUILDERS: dict[str, Callable[[Any, Secrets, Env], Connector]] = {
+    "discord": build_discord,
     "jira": build_jira,
     "llm": build_model,
     "slack": build_slack,

@@ -1,11 +1,12 @@
 # Connections
 
-The bot needs three connections to do its job: chat, a tracker and a language model. This page says which ones can be made today and how.
+The bot needs three connections to do its job: chat, a tracker and a language model. Chat is Slack or Discord. This page says which ones can be made today and how.
 
 | Connection | Today |
 | --- | --- |
 | Language model | A local model through [Ollama](https://ollama.com), or Anthropic, OpenAI, Google or any OpenAI-compatible endpoint with an API key. Only the local route has been run for real. |
 | Slack | Both tokens, the permissions check, a Socket Mode connection and a test message, all run against a real workspace. The automated tests use a stand-in for Slack's Web API. |
+| Discord | The bot token, the checks and the gateway connection, run against a stand-in for Discord only. Not yet run against Discord itself. |
 | Jira Cloud | An API token on a bot account. Signing in, listing projects, reading and searching issues and reading their possible statuses have all been run against a real site. |
 
 The [roadmap](roadmap.md) shows the order.
@@ -211,6 +212,101 @@ With `hygienebot serve` running, the bot keeps a Socket Mode connection open. Ov
 When it starts, and every 15 minutes after that, the bot also asks Slack for the channel's recent history and for the replies in its threads, to take in whatever did not arrive over the connection. Both calls use the two history permissions above. If the bot was never added to the standup channel, `serve` says so: type `/invite` in the channel and choose the bot.
 
 [Detection](detection.md) describes what the bot does with what it reads. It does not yet take a note with a Reject.
+
+## Discord
+
+Discord can be the chat system in place of Slack. An install talks to one of them, not both. Each team creates its own Discord app, so the token belongs to your team and never to this project.
+
+The Discord connection has been run against a stand-in for Discord's HTTP API and its gateway, and its gateway code against a local WebSocket server. It has not yet been run against Discord itself.
+
+`uv run hygienebot discord setup` prints these steps in short.
+
+### 1. Create the app
+
+Open <https://discord.com/developers/applications?new_application=true> in a browser where you are signed in to Discord. Give the app a name, such as Hygiene Bot, and press Create.
+
+### 2. Let the bot read messages, and copy its token
+
+Open the **Bot** page from the menu on the left.
+
+1. Under **Privileged Gateway Intents**, switch on **Message Content Intent** and save. Without it Discord sends the bot messages with no words in them.
+2. Under **Token**, press **Reset Token** and copy the token. Discord shows it once.
+
+The bot needs no other switch on that page. It asks Discord for three kinds of event and no more:
+
+| Event group | Why |
+| --- | --- |
+| Messages in servers | Read the standup channel. |
+| Direct messages | Read standup notes a person sends the bot. |
+| Message content | Read the words of both. |
+
+### 3. Give the bot the token
+
+```sh
+uv run hygienebot connect discord
+```
+
+It asks for the token and hides what you paste. The token is stored encrypted in the data directory. The check that follows will say the bot is in no server yet, which is the next step.
+
+For a container or an automated setup, use the environment variable `HYGIENEBOT_DISCORD_BOT_TOKEN`, set the same way as the Slack tokens above. Do not type a token on a command line.
+
+### 4. Add the bot to your server
+
+```sh
+uv run hygienebot discord invite
+```
+
+The command prints a link. Open it, choose the server and press Authorize. You need the Manage Server permission there. The link asks for the three permissions the bot needs:
+
+| Permission | Why |
+| --- | --- |
+| View Channels | See the standup channel. |
+| Send Messages | Write the go-live announcement in it. |
+| Read Message History | Take in what was written while the bot was off. |
+
+If the standup channel is private, add the bot's role to it in the channel's settings.
+
+### 5. Check it and say hello
+
+```sh
+uv run hygienebot doctor
+```
+
+```text
+  [OK]      Discord (required): Connected to Acme Sandbox as hygienebot. The gateway connects.
+```
+
+The check proves the token, that the bot may read message content, and that it is in a server. Then it connects to the gateway, signs in, waits until Discord says the bot is ready, and leaves. The report never shows the token.
+
+Discord names people and channels by numbers. To copy them, open **User Settings**, **Advanced**, and switch on **Developer Mode**. Then right-click a person and choose **Copy User ID**, or right-click a channel and choose **Copy Channel ID**. `hygienebot team set` takes these IDs where it takes Slack's.
+
+```sh
+uv run hygienebot hello --to USER_ID
+```
+
+The message arrives under **Direct Messages** in Discord, from the bot. Discord delivers it only to someone who shares a server with the bot and allows direct messages from that server's members.
+
+### When the Discord check fails
+
+| The report says | What to do |
+| --- | --- |
+| Discord did not accept the bot token | Press Reset Token on the Bot page and run `hygienebot connect discord` again. |
+| The value is not a Discord bot token | The Client Secret or the Public Key was pasted. The bot token has three parts with dots between them. |
+| The bot may not read what people write | Switch on Message Content Intent on the Bot page and save. |
+| The bot is in no server yet | Run `hygienebot discord invite` and open the link. |
+| The gateway did not connect | Try again. If it keeps happening, something between the bot and Discord may be blocking WebSocket connections. |
+
+### What the Discord connection does
+
+With `hygienebot serve` running, the bot keeps one connection to Discord's gateway open. The bot makes that connection itself, so Discord never needs an address to reach the bot. Over it arrive the messages people write, their edits and deletions, each button pressed under the bot's own messages, and each form sent. If the connection goes quiet the bot replaces it and picks up where it stopped.
+
+When it starts, and every 15 minutes after that, the bot also asks Discord for the standup channel's recent history. Messages inside a thread are not read: a thread is a channel of its own in Discord.
+
+Three things differ from Slack:
+
+- A message holds at most four questions. More go in a second message.
+- Discord takes one answer to a button press, within three seconds. The bot answers a Reject with the form that takes a note. If the bot is too slow to show the form, the Reject counts without a note.
+- The form's button always reads Submit.
 
 ## Jira Cloud
 

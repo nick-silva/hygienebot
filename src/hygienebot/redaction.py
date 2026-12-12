@@ -33,6 +33,7 @@ TOKEN_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bxox[a-z]-[0-9A-Za-z-]{10,}"),
     re.compile(r"\bxoxe\.xox[a-z]-[0-9A-Za-z-]{10,}"),
     re.compile(r"\bxapp-[0-9]+-[0-9A-Za-z-]{10,}"),
+    re.compile(r"\b[MNO][0-9A-Za-z_-]{23,27}\.[0-9A-Za-z_-]{6,7}\.[0-9A-Za-z_-]{27,}"),
     re.compile(r"hooks\.slack\.com/(?:services|workflows|triggers)/[0-9A-Za-z/_-]{20,}"),
     re.compile(r"\bAT[A-Z]TT3[0-9A-Za-z_=-]{20,}"),
     re.compile(r"\bATOA[0-9A-Za-z_=-]{20,}"),

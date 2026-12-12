@@ -1,10 +1,10 @@
 # Hygiene Bot
 
-A self-hosted Slack bot that keeps Jira in step with what the team actually says.
+A self-hosted bot for Slack or Discord that keeps Jira in step with what the team actually says.
 
 It listens where status is spoken (standup threads and meeting notes first, commits and builds later), compares that with the tracker and the team's own standards, and sends each owner a ready-to-apply fix by direct message. The owner accepts, edits, rejects with a note, or mutes. Nothing is written to Jira until a person says yes.
 
-> **Status: early.** Milestone M0, the skeleton, is released as 0.1.0. Milestone M1, standup drift, is in progress. With `hygienebot serve` the bot follows a team's standup channel in Slack, reads each person's update with a language model, compares it with Jira, and asks each ticket's owner by direct message: one message per person for each update, with Accept and Reject on every ticket in it. Accept moves the ticket, confirms the move and adds a comment naming who agreed. Reject closes the question and takes a note, and a question nobody answers closes after five working days. Status drift is the only gap it finds so far. A person can mute a ticket they do not want to be asked about. Editing a proposal, wider or timed mutes, Accept all and a daily cap are not built yet. All of this has been run against a real model, Jira site and Slack workspace: a post in the channel, one message about two tickets, and a press on each button. Catching up from the channel's history after time off has so far been tried only against stand-ins. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
+> **Status: early.** Milestone M0, the skeleton, is released as 0.1.0. Milestone M1, standup drift, is in progress. Slack is the chat system that has been run for real; the Discord connection is built and has only been run against a stand-in. With `hygienebot serve` the bot follows a team's standup channel in Slack, reads each person's update with a language model, compares it with Jira, and asks each ticket's owner by direct message: one message per person for each update, with Accept and Reject on every ticket in it. Accept moves the ticket, confirms the move and adds a comment naming who agreed. Reject closes the question and takes a note, and a question nobody answers closes after five working days. Status drift is the only gap it finds so far. A person can mute a ticket they do not want to be asked about. Editing a proposal, wider or timed mutes, Accept all and a daily cap are not built yet. All of this has been run against a real model, Jira site and Slack workspace: a post in the channel, one message about two tickets, and a press on each button. Catching up from the channel's history after time off has so far been tried only against stand-ins. The [roadmap](docs/roadmap.md) shows what exists and what comes next. "Hygiene Bot" is a working name.
 
 ## Try it in two minutes
 
@@ -19,7 +19,7 @@ uv run hygienebot demo
 
 Then open <http://127.0.0.1:8321>. You will see:
 
-- **Connections**: the three required connections (Slack, Jira and a language model), each with its status, last success and a Test button. In demo mode they are built-in stand-ins.
+- **Connections**: the three required connections (Slack or Discord, Jira and a language model), each with its status, last success and a Test button. In demo mode they are built-in stand-ins.
 - **Demo team**: what a sample team said at standup, what their tracker shows, and the answers a correct bot should reach.
 
 To check an install without opening a browser, run `uv run hygienebot demo --check`. The [quick start](docs/quickstart.md) explains each step.
@@ -56,7 +56,7 @@ The rules that shape it:
 - **A person approves every change.** The bot writes to Jira only after an accept.
 - **Rules where possible, a model where needed.** Deterministic rules check standards. The language model reads plain language, and code validates everything it returns.
 - **One home for state.** One data directory with one SQLite file. No database server, and a deploy never touches what the team has taught the bot.
-- **No inbound network.** Slack connects over an outbound socket and Jira is polled, so the bot runs behind a firewall.
+- **No inbound network.** Slack and Discord connect over an outbound socket and Jira is polled, so the bot runs behind a firewall.
 - **Your own model.** A local model through Ollama, or a hosted provider with your own key.
 
 Commercial products now ship a similar loop. This project is the open, self-hosted version, built to measure how often its proposals are right on a simulated team whose correct answers are known in advance. That measurement arrives with milestone M1. The [landscape notes](docs/prd/landscape.md) cover the prior art.
@@ -70,7 +70,7 @@ Commercial products now ship a similar loop. This project is the open, self-host
 | [Security and keys](docs/security.md) | See how keys are kept out of this public repository |
 | [Scenarios](docs/scenarios.md) | Write a scenario: a small world with known answers |
 | [Detection](docs/detection.md) | See how a gap is found and how accuracy is measured |
-| [Connections](docs/connections.md) | Connect a local model and Slack, and check them |
+| [Connections](docs/connections.md) | Connect a local model and Slack or Discord, and check them |
 | [GPU guard](docs/gpu-guard.md) | Run a local model on a machine whose graphics card is shared |
 | [Development](docs/development.md) | Set up, run the checks and follow the conventions |
 | [Roadmap](docs/roadmap.md) | See the milestones and what is done |
