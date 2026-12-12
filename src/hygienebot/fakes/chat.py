@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
+from hygienebot.chatkinds import SLACK, ChatKind
 from hygienebot.connectors.base import Health
 from hygienebot.ports import (
     ChannelMessage,
@@ -22,7 +23,7 @@ FIRST_MESSAGE_AT = datetime.fromtimestamp(1_700_000_000, UTC)
 
 
 class FakeChat:
-    """Stands in for Slack. Records what the bot sends instead of sending it."""
+    """Stands in for a chat system, Slack unless told otherwise. Records what the bot sends."""
 
     def __init__(
         self,
@@ -31,7 +32,9 @@ class FakeChat:
         *,
         bot_name: str = "Hygiene Bot",
         missing_scopes: Sequence[str] = (),
+        kind: ChatKind = SLACK,
     ) -> None:
+        self.kind = kind
         self.workspace = workspace
         self.bot_name = bot_name
         self.members: dict[str, ChatMember] = {member.id: member for member in members}

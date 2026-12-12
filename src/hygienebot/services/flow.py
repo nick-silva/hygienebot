@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
+from hygienebot.chatkinds import SLACK, ChatKind
 from hygienebot.ports import (
     ChatAction,
     ChatForm,
@@ -41,7 +42,7 @@ REJECT_NOTE = "proposal.reject.note"
 ANSWER_WITHIN_WORKING_DAYS = 5
 """How long a question waits for its answer before it closes by itself."""
 MOST_IN_ONE_MESSAGE = 10
-"""Questions in one message. More go in another, which keeps each within Slack's limits."""
+"""Questions in one message, at most. More go in another. A chat system may hold fewer."""
 LONGEST_QUOTE = 300
 """How much of a person's words a question shows. Longer words are cut, and marked as cut."""
 DRAW_WAIT_SECONDS = 30.0
@@ -58,14 +59,6 @@ class Batch(NamedTuple):
     """Each one as it is now."""
     problem: PortError | None
     """The first thing that went wrong, if anything did."""
-
-
-def _plain(text: str) -> str:
-    """Text from a person or the tracker, made safe to show inside a chat message."""
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-safe_in_chat = _plain
 
 
 def _shortened(words: str) -> str:
@@ -99,7 +92,11 @@ def choices_of(stored: StoredProposal) -> tuple[str, ...]:
 
 
 def question(
-    stored: StoredProposal, summary: str | None, said_by: str = "You", notes: str | None = None
+    stored: StoredProposal,
+    summary: str | None,
+    said_by: str = "You",
+    notes: str | None = None,
+    kind: ChatKind = SLACK,
 ) -> str:
     """One proposal as a question: the ticket, the words it rests on, and the change.
 
@@ -108,7 +105,8 @@ def question(
     follows a rejected one quotes the note the person wrote with that Reject.
     """
     p = stored.proposal
-    title = f"*{p.issue}* {_plain(summary)}" if summary else f"*{p.issue}*"
+    _plain, bold = kind.plain, kind.bold
+    title = f"{bold(p.issue)} {_plain(summary)}" if summary else bold(p.issue)
     if p.follows:
         lead = "Your note said"
     elif notes is None:
@@ -118,14 +116,15 @@ def question(
         lead = f"{_plain(notes)} say {_plain(who)} said"
     if choices_of(stored):
         ask = (
-            f"I think that means *{_plain(p.to_value)}*, but I am not sure. Which status is right?"
+            f"I think that means {bold(_plain(p.to_value))}, but I am not sure. "
+            "Which status is right?"
         )
     else:
-        ask = f"Move it to *{_plain(p.to_value)}*?"
+        ask = f"Move it to {bold(_plain(p.to_value))}?"
     return (
         f"{title}\n"
         f"{lead}: “{_plain(_shortened(p.evidence))}”\n"
-        f"Jira says *{_plain(p.from_value)}*. {ask}"
+        f"Jira says {bold(_plain(p.from_value))}. {ask}"
     )
 
 
@@ -167,15 +166,17 @@ def comment(
     accepted_by: str | None,
     said_by: str | None = None,
     notes: str | None = None,
+    chat: str = SLACK.name,
 ) -> str:
     """What the bot writes on a ticket it moved: the change, who said yes, and the words.
 
     `said_by` names whoever the words are from, when that was not the person
     who accepted. `notes` names the notes they were taken down in, if any.
+    `chat` names the chat system the person accepted in.
     """
     p = stored.proposal
     who = accepted_by or "The person who was asked"
-    moved = f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in Slack"
+    moved = f"Moved from {p.from_value} to {p.to_value}. {who} accepted this change in {chat}"
     if p.follows:
         return f"{moved}, after writing to the bot: “{p.evidence}”"
     if notes is not None:
@@ -186,14 +187,14 @@ def comment(
     return f"{moved}. {said_by} wrote in standup: “{p.evidence}”"
 
 
-def note_form(stored: StoredProposal) -> ChatForm:
+def note_form(stored: StoredProposal, kind: ChatKind = SLACK) -> ChatForm:
     """The form a Reject opens: the change being turned down, and room to say why."""
     p = stored.proposal
     return ChatForm(
         id=REJECT_NOTE,
         value=str(stored.id),
         title="Reject this suggestion",
-        text=f"*{p.issue}*: {_plain(p.from_value)} → {_plain(p.to_value)}",
+        text=f"{kind.bold(p.issue)}: {kind.plain(p.from_value)} → {kind.plain(p.to_value)}",
         label="What is the real status?",
         submit="Reject",
         hint="You can leave this empty. Nothing changes in Jira either way.",
@@ -207,10 +208,10 @@ def _tidy_note(words: str | None) -> str | None:
     return note or None
 
 
-def _answered(stored: StoredProposal) -> str:
+def _answered(stored: StoredProposal, kind: ChatKind) -> str:
     p = stored.proposal
-    change = f"{_plain(p.from_value)} → {_plain(p.to_value)}"
-    return f"*{p.issue}*: {change}\n{_plain(outcome(stored))}"
+    change = f"{kind.plain(p.from_value)} → {kind.plain(p.to_value)}"
+    return f"{kind.bold(p.issue)}: {change}\n{kind.plain(outcome(stored))}"
 
 
 def _buttons(stored: StoredProposal) -> tuple[ChatAction, ...]:
@@ -245,6 +246,7 @@ class ProposalFlow:
     ) -> None:
         self._proposals = proposals
         self._chat = chat
+        self._kind = chat.kind
         self._tracker = tracker
         self._mutes = mutes
         self._name_of = name_of
@@ -282,8 +284,9 @@ class ProposalFlow:
             else:
                 asking.append((stored, issue.summary))
 
-        for start in range(0, len(asking), MOST_IN_ONE_MESSAGE):
-            batch = asking[start : start + MOST_IN_ONE_MESSAGE]
+        most = min(MOST_IN_ONE_MESSAGE, self._kind.most_asked_at_once)
+        for start in range(0, len(asking), most):
+            batch = asking[start : start + most]
             text, parts = self._compose([(stored, summary, True) for stored, summary in batch])
             try:
                 sent = await self._chat.send_direct_message(
@@ -311,7 +314,7 @@ class ProposalFlow:
             raise ProposalError("Only the person who was asked can answer this.")
         if stored.state is ProposalState.SENT:
             try:
-                await self._chat.open_form(trigger, note_form(stored))
+                await self._chat.open_form(trigger, note_form(stored, self._kind))
             except PortError:
                 pass  # A press must not be lost because a form did not open.
             else:
@@ -456,12 +459,11 @@ class ProposalFlow:
                 problem = problem or error
         return problem
 
-    @staticmethod
-    def _with(said: str, problem: PortError | None) -> str:
+    def _with(self, said: str, problem: PortError | None) -> str:
         if problem is None:
             return said
         # What was asked for stands. The message catches up at the next press on it.
-        return f"{said} The message in Slack could not be updated. {problem}"
+        return f"{said} The message in {self._kind.name} could not be updated. {problem}"
 
     async def _apply(self, stored: StoredProposal, by: str) -> StoredProposal:
         p = stored.proposal
@@ -483,7 +485,13 @@ class ProposalFlow:
         try:
             await self._tracker.add_comment(
                 p.issue,
-                comment(stored, self._name_of(by), self._writer(stored), self._notes(stored)),
+                comment(
+                    stored,
+                    self._name_of(by),
+                    self._writer(stored),
+                    self._notes(stored),
+                    self._kind.name,
+                ),
             )
         except PortError as error:
             # The ticket did move, which is what was asked for. Only the note is missing.
@@ -520,14 +528,14 @@ class ProposalFlow:
         for stored, summary, still_open in items:
             if still_open:
                 asked = question(
-                    stored, summary, self._writer(stored) or "You", self._notes(stored)
+                    stored, summary, self._writer(stored) or "You", self._notes(stored), self._kind
                 )
                 parts.append(MessagePart(asked, _buttons(stored)))
             elif stored.state is ProposalState.MUTED:
                 back = ChatAction(UNMUTE, "Unmute", str(stored.id))
-                parts.append(MessagePart(_answered(stored), (back,)))
+                parts.append(MessagePart(_answered(stored, self._kind), (back,)))
             else:
-                parts.append(MessagePart(_answered(stored)))
+                parts.append(MessagePart(_answered(stored, self._kind)))
         return "\n\n".join(part.text for part in parts), parts
 
     async def _draw(self, stored: StoredProposal) -> None:

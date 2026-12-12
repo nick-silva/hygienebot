@@ -52,6 +52,7 @@ The core loop works end to end and its accuracy is measured.
 - [x] Jira write-back: transition, a comment naming who accepted, confirmation before reporting success
 - [x] Activity page: every proposal and its outcome
 - [ ] Shadow mode and the go-live announcement
+- [ ] Discord as a second chat system behind the chat port, added on 2026-12-12 at the maintainer's request (decision D-039)
 - [ ] Simulator v1: five personas, a two-week story, and commands to seed, play a day and reset
 - [ ] Evaluation harness, and the first published accuracy scorecard
 - [ ] Model bake-off: the scenario set on two or three local models, to choose the test model

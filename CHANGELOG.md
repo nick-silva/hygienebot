@@ -6,6 +6,10 @@ What changed, newest first. Dates are in UTC.
 
 Milestone M1 (standup drift), in progress.
 
+### Changed
+
+- The parts of the bot that only Slack's connector knew are now behind the chat port: how presses, forms and messages arrive, how text is made safe and marked bold, and what a member ID looks like. Slack behaves as before. This prepares a second chat system (decision D-039). `hygienebot hello` now checks the member ID against the connected chat system.
+
 ### Added
 
 - Status-drift detection: the model reads one person's standup update next to their unfinished tickets and any ticket the update names by key, and code checks every answer before it counts.

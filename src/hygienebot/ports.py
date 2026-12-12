@@ -7,12 +7,14 @@ what lets the same scenarios drive tests, the demo and the live sandbox.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel
+
+from hygienebot.chatkinds import ChatKind
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
@@ -131,6 +133,11 @@ class ChatForm:
 
 
 class ChatPort(Protocol):
+    @property
+    def kind(self) -> ChatKind:
+        """Which chat system this is: its name, its member IDs and its markup."""
+        ...
+
     async def identity(self) -> ChatIdentity: ...
 
     async def post_in_channel(self, channel: str, text: str) -> None:
@@ -167,6 +174,32 @@ class ChatPort(Protocol):
 
         Each message reads as it does now, so one that was edited comes back
         with its new words. All of it, or PortError: never a part.
+        """
+        ...
+
+
+class Listening(Protocol):
+    """An open connection that passes on what happens in chat."""
+
+    def close(self) -> None: ...
+
+
+class ChatListener(Protocol):
+    def listen(
+        self,
+        on_action: Callable[[str, str, str, str], None],
+        on_event: Callable[[ChannelEvent], None] | None = None,
+        on_form: Callable[[str, str, str, str], None] | None = None,
+    ) -> Listening:
+        """Hold a connection to the chat system open and pass on what arrives over it.
+
+        `on_action` gets a pressed button's id, its value, the member who
+        pressed it, and the trigger a form can be shown on. `on_event` gets
+        each thing that happens to a message a person wrote. `on_form` gets a
+        sent form's id, its value, the member who sent it and what they wrote.
+        Each call may come on a thread of its own, and may take as long as the
+        work behind it takes. The connection is made outward, so the chat
+        system never has to reach the bot.
         """
         ...
 

@@ -24,6 +24,7 @@ from slack_sdk.socket_mode.request import SocketModeRequest
 from slack_sdk.socket_mode.response import SocketModeResponse
 from slack_sdk.web import SlackResponse
 
+from hygienebot.chatkinds import SLACK
 from hygienebot.connectors.base import Health
 from hygienebot.connectors.slack_manifest import BOT_SCOPES, NOTES_SCOPE
 from hygienebot.ports import (
@@ -364,6 +365,8 @@ def open_socket_once(
 
 
 class SlackChat:
+    kind = SLACK
+
     def __init__(
         self,
         bot_token: str,
@@ -480,11 +483,7 @@ class SlackChat:
     ) -> SocketModeClient:
         """Hold a Socket Mode connection open and pass on what arrives over it.
 
-        `on_action` gets a pressed button's id, its value, the member who
-        pressed it, and the trigger a form can be shown on. `on_event` gets
-        each thing that happens to a message a person wrote in a channel.
-        `on_form` gets a sent form's id, its value, the member who sent it and
-        what they wrote. Slack is told at once that each one arrived, before
+        Slack is told at once that each press, form or event arrived, before
         any work starts. For a form, that closes it.
         """
 

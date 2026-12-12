@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from hygienebot.chatkinds import ChatKind
 from hygienebot.clock import Clock
 from hygienebot.detection.drift import Proposal, Statement, detect_status_drift
 from hygienebot.detection.notes import Named, attribute
@@ -29,7 +30,6 @@ from hygienebot.services.flow import (
     ANSWER_WITHIN_WORKING_DAYS,
     ProposalFlow,
     by_recipient,
-    safe_in_chat,
 )
 from hygienebot.services.proposals import (
     ProposalError,
@@ -85,11 +85,11 @@ class NotesRead:
         return sum(count for _who, count in self.people)
 
 
-def notes_summary(read: NotesRead, team: Team, *, chat: bool) -> str:
-    """What to tell the person who sent the notes. With `chat`, made safe for a chat message."""
+def notes_summary(read: NotesRead, team: Team, *, chat: ChatKind | None) -> str:
+    """What to tell the person who sent the notes. With `chat`, made safe for a message there."""
 
     def shown(text: str) -> str:
-        return safe_in_chat(text) if chat else text
+        return chat.plain(text) if chat else text
 
     lines: list[str] = []
     if read.people:
@@ -370,7 +370,7 @@ class StandupReader:
                     continue
                 try:
                     await chat.send_direct_message(
-                        update.author_id, notes_summary(result, self._team, chat=True)
+                        update.author_id, notes_summary(result, self._team, chat=chat.kind)
                     )
                 except PortError as error:
                     self._report(f"Could not tell {update.author_id} how their notes went: {error}")

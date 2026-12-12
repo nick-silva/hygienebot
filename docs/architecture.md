@@ -24,6 +24,7 @@ flowchart TB
 | Redaction | `src/hygienebot/redaction.py` | Removes known secrets and credential-shaped text from logs and command output. |
 | Connectors | `src/hygienebot/connectors/` | Each connector declares its category, whether it is required, how it authenticates, its settings, its secrets, what it provides and what that unlocks. Each can check its own health. |
 | Ports | `src/hygienebot/ports.py` | The interfaces the bot's logic depends on: chat, tracker and model. |
+| Chat kinds | `src/hygienebot/chatkinds.py` | What differs between chat systems that logic has to know: the name, the shape of a member ID, how text is made safe and marked bold, and how many questions fit in one message. Logic asks the kind and writes no markup itself. |
 | Stand-ins | `src/hygienebot/fakes/` | In-memory implementations of the ports, used by tests and demo mode. |
 | Scenarios | `src/hygienebot/scenarios/` | Files that describe a small world and the proposals a correct bot would make. |
 | Services | `src/hygienebot/services/` | The only code that changes stored state. |

@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from hygienebot.chatkinds import SLACK
 from hygienebot.clock import FixedClock
 from hygienebot.detection.drift import FROM_A_COMMAND
 from hygienebot.detection.notes import Named, attribute
@@ -211,20 +212,20 @@ def test_what_comes_back_is_safe_in_chat_and_plain_on_the_command_line(
     team = replace_people(World(demo_runtime, clock))
     read = NotesRead((("priya", 2), ("sam", 0)), tuple(f"<b>line {n}</b>" for n in range(12)))
 
-    in_chat = notes_summary(read, team, chat=True)
+    in_chat = notes_summary(read, team, chat=SLACK)
     assert "- Priya &amp; Co: 2 changes to ask about." in in_chat
     assert "- Sam: nothing new to ask about." in in_chat
     assert "- &lt;b&gt;line 0&lt;/b&gt;" in in_chat
     assert "<b>" not in in_chat
     assert "- and 2 more." in in_chat
 
-    plain = notes_summary(read, team, chat=False)
+    plain = notes_summary(read, team, chat=None)
     assert plain.startswith("Read the notes.")
     assert "- <b>line 0</b>" in plain
 
-    nobody = notes_summary(NotesRead((), ("ATL-12 is done",)), team, chat=False)
+    nobody = notes_summary(NotesRead((), ("ATL-12 is done",)), team, chat=None)
     assert nobody.startswith("I could not tell who said any of this, so I read none of it:")
-    assert notes_summary(NotesRead((), ()), team, chat=True) == (
+    assert notes_summary(NotesRead((), ()), team, chat=SLACK) == (
         "There was nothing in the notes to read."
     )
 

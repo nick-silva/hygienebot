@@ -12,7 +12,6 @@ import asyncio
 import getpass
 import os
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -24,8 +23,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from hygienebot import __version__
+from hygienebot.chatkinds import CHAT_KINDS, SLACK, ChatKind
 from hygienebot.config import DEFAULT_HOST, DEFAULT_PORT, ConfigError, Settings, display_path
-from hygienebot.connectors.base import HealthStatus
+from hygienebot.connectors.base import Category, Connector, HealthStatus
 from hygienebot.connectors.factory import (
     BUILDERS,
     Misconfigured,
@@ -59,7 +59,7 @@ from hygienebot.gpuguard import (
     load_guard_config,
 )
 from hygienebot.gpuguard.containers import ContainerState
-from hygienebot.ports import ChatPort, ModelPort, PortError, TrackerPort
+from hygienebot.ports import ChatListener, ChatPort, ModelPort, PortError, TrackerPort
 from hygienebot.redaction import REDACTOR, configure_logging, redact
 from hygienebot.runtime import Runtime, open_runtime
 from hygienebot.scenarios import ScenarioError, builtin_scenarios, get_builtin
@@ -98,11 +98,21 @@ GPU_MARKS = {
     ContainerState.UNKNOWN: "[UNKNOWN]",
 }
 
-HELLO_TEXT = (
-    "Hello from Hygiene Bot. This is a test message. If you can read it, the Slack "
-    "connection works."
-)
-MEMBER_ID = re.compile(r"[UW][A-Z0-9]{5,}")
+
+def hello_text(kind: ChatKind) -> str:
+    return (
+        f"Hello from Hygiene Bot. This is a test message. If you can read it, the {kind.name} "
+        "connection works."
+    )
+
+
+HELLO_TEXT = hello_text(SLACK)
+
+
+def member_id_kinds(text: str) -> list[ChatKind]:
+    """The chat systems this could be a member ID of."""
+    return [kind for kind in CHAT_KINDS if kind.member_id.fullmatch(text)]
+
 
 EXIT_USAGE = 2
 EXIT_GPU_BUSY = 3
@@ -117,6 +127,19 @@ TICK_SECONDS = 2.0
 def say(text: str = "") -> None:
     # Flushed so the report appears at once in container logs and when piped.
     print(redact(text), flush=True)
+
+
+def chat_connection(runtime: Runtime) -> tuple[str, Connector] | None:
+    """This install's chat connection, with the kind it is stored under. None when there is none."""
+    for spec in default_registry().specs():
+        if spec.category is Category.CHAT and spec.kind in runtime.connectors:
+            return spec.kind, runtime.connectors[spec.kind]
+    return None
+
+
+def kind_of(chat: object) -> ChatKind:
+    kind = getattr(chat, "kind", None)
+    return kind if isinstance(kind, ChatKind) else SLACK
 
 
 def report(runtime: Runtime, views: Sequence[ConnectionView], data_note: str) -> bool:
@@ -358,18 +381,24 @@ def run_slack_manifest(args: argparse.Namespace) -> int:
 
 
 async def send_hello(runtime: Runtime, member_id: str) -> int:
-    view = await runtime.connections.check("slack", actor="hello")
-    if view.status is not HealthStatus.OK:
-        say(f"Slack is not ready, so no message was sent. {view.summary}")
+    connected = chat_connection(runtime)
+    stored_as, chat = connected if connected is not None else ("slack", None)
+    kind = kind_of(chat)
+    view = await runtime.connections.check(stored_as, actor="hello")
+    if view.status is not HealthStatus.OK or chat is None:
+        say(f"{kind.name} is not ready, so no message was sent. {view.summary}")
         if view.fix:
             say(f"Fix: {view.fix}")
         return 1
-    chat = runtime.connectors["slack"]
+    if not kind.member_id.fullmatch(member_id):
+        say(f"No message was sent. A {kind.name} member ID looks like {kind.member_id_looks}.")
+        say(f"Fix: {kind.member_id_help}")
+        return 1
     try:
         await runtime.messages.send_direct(
             chat,  # type: ignore[arg-type]  # a connector that passes its check is a chat port
             member_id,
-            HELLO_TEXT,
+            hello_text(kind),
             actor="hello",
             purpose="test message",
         )
@@ -378,19 +407,16 @@ async def send_hello(runtime: Runtime, member_id: str) -> int:
         if error.fix:
             say(f"Fix: {error.fix}")
         return 1
-    say(f"Sent a test message to {member_id}. In Slack it is under Apps, from the bot.")
+    say(f"Sent a test message to {member_id}. {kind.where_messages_are}")
     return 0
 
 
 def run_hello(args: argparse.Namespace) -> int:
-    if not MEMBER_ID.fullmatch(args.to):
-        complain(
-            "hygienebot: --to takes a Slack member ID, which looks like U followed by "
-            "letters and digits."
-        )
-        complain(
-            "            Copy it from your Slack profile: the three dots, then Copy member ID."
-        )
+    if not member_id_kinds(args.to):
+        complain("hygienebot: --to takes a member ID.")
+        for kind in CHAT_KINDS:
+            complain(f"            In {kind.name} it looks like {kind.member_id_looks}.")
+            complain(f"            {kind.member_id_help}")
         return EXIT_USAGE
     runtime = open_runtime(Settings.from_env())
     try:
@@ -476,7 +502,7 @@ def quiet_seconds(text: str) -> int:
 
 
 def run_team_set(args: argparse.Namespace) -> int:
-    """Save the team: its project, its channel, and who is who in Slack and Jira."""
+    """Save the team: its project, its channel, and who is who in chat and Jira."""
     runtime = open_runtime(Settings.from_env())
     try:
         jira = runtime.connectors.get("jira")
@@ -487,7 +513,7 @@ def run_team_set(args: argparse.Namespace) -> int:
         people = []
         for entry in args.member:
             chat_id, _, name = entry.partition("=")
-            if not MEMBER_ID.fullmatch(chat_id) or not name:
+            if not member_id_kinds(chat_id) or not name:
                 complain(f"hygienebot: write each member as MEMBER_ID=Name in Jira, not {entry}")
                 return EXIT_USAGE
             found = asyncio.run(find(name))
@@ -536,14 +562,18 @@ def run_team_mode(args: argparse.Namespace) -> int:
             say(f"Nothing to change. {MODE_LINE[team.mode]}")
             return 0
         if args.mode == "live" and not args.no_announce:
-            chat = runtime.connectors.get("slack")
-            post = getattr(chat, "post_in_channel", None)
+            connected = chat_connection(runtime)
+            post = getattr(connected[1] if connected else None, "post_in_channel", None)
             if post is None:
-                say("Slack is not connected, so the team cannot be told. The team stays in shadow.")
+                say(
+                    "No chat connection is set up, so the team cannot be told. "
+                    "The team stays in shadow."
+                )
                 return 1
             label = getattr(runtime.connectors.get("llm"), "label", None)
             try:
-                asyncio.run(post(team.channel, go_live_announcement(label)))
+                said = go_live_announcement(label, kind_of(connected[1] if connected else None))
+                asyncio.run(post(team.channel, said))
             except PortError as error:
                 say(f"The team could not be told, so it stays in shadow. {error}")
                 if error.fix:
@@ -574,13 +604,15 @@ def live_parts(runtime: Runtime, *, quiet: int | None = None) -> Live | None:
     `quiet` replaces the team's quiet period, in seconds, for this run only.
     """
     team = runtime.team.get()
-    chat, tracker = runtime.connectors.get("slack"), runtime.connectors.get("jira")
+    connected = chat_connection(runtime)
+    chat, tracker = (connected[1] if connected else None), runtime.connectors.get("jira")
     if team is None:
         say("No team is set up yet. Run `hygienebot team set` first.")
         return None
     if not hasattr(chat, "update_message") or not hasattr(tracker, "move_issue"):
         say(
-            "Slack and Jira must both be connected. Run `hygienebot doctor` to see what is missing."
+            "A chat connection and Jira must both be connected. "
+            "Run `hygienebot doctor` to see what is missing."
         )
         return None
     model = runtime.connectors.get("llm")
@@ -640,7 +672,7 @@ def run_notes(args: argparse.Namespace) -> int:
             return 1
         read = asyncio.run(live.reader.read_notes(FROM_A_COMMAND, text))
         say()
-        say(notes_summary(read, live.team, chat=False))
+        say(notes_summary(read, live.team, chat=None))
         return 0
     except PortError as error:
         say(f"Stopped. {error}")
@@ -659,7 +691,7 @@ async def follow(reader: StandupReader, chat: ChatPort, *, pause: float = TICK_S
 
 
 def run_serve(args: argparse.Namespace) -> int:
-    """Stay connected to Slack: read the standup channel, and act on each answer."""
+    """Stay connected to chat: read the standup channel, and act on each answer."""
     runtime = open_runtime(Settings.from_env())
     try:
         live = live_parts(runtime, quiet=args.quiet_seconds)
@@ -700,8 +732,11 @@ def run_serve(args: argparse.Namespace) -> int:
             answer(value, "reject", user_id, rejected)
 
         # Listen first and catch up second, so nothing falls between the two.
-        socket = cast(Any, live.chat).listen(on_action, live.reader.heard, on_form)
-        say("Listening to the standup channel and for answers in Slack. Ctrl+C stops it.")
+        socket = cast(ChatListener, live.chat).listen(on_action, live.reader.heard, on_form)
+        say(
+            f"Listening to the standup channel and for answers in {live.chat.kind.name}. "
+            "Ctrl+C stops it."
+        )
         if live.team.shadow:
             say(MODE_LINE["shadow"])
         try:
@@ -964,13 +999,13 @@ def build_parser() -> argparse.ArgumentParser:
     team_set = team_commands.add_parser("set", help="save the team's project, channel and people")
     team_set.add_argument("--project", required=True, help="the Jira project key")
     team_set.add_argument("--channel", required=True, help="the standup channel's ID")
-    team_set.add_argument("--owner", help="the project owner's Slack member ID")
+    team_set.add_argument("--owner", help="the project owner's member ID in chat")
     team_set.add_argument(
         "--member",
         action="append",
         default=[],
         metavar="MEMBER_ID=NAME",
-        help="a person: Slack member ID, then their name in Jira. Repeat for each",
+        help="a person: their member ID in chat, then their name in Jira. Repeat for each",
     )
     team_set.add_argument(
         "--quiet-seconds",
@@ -1015,7 +1050,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     notes.set_defaults(handler=run_notes)
 
-    serve = commands.add_parser("serve", help="stay connected to Slack and act on each answer")
+    serve = commands.add_parser("serve", help="stay connected to chat and act on each answer")
     serve.add_argument(
         "--quiet-seconds",
         type=quiet_seconds,
@@ -1025,8 +1060,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.set_defaults(handler=run_serve)
 
-    hello = commands.add_parser("hello", help="send yourself a test message in Slack")
-    hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your Slack member ID")
+    hello = commands.add_parser("hello", help="send yourself a test message in chat")
+    hello.add_argument("--to", required=True, metavar="MEMBER_ID", help="your member ID in chat")
     hello.set_defaults(handler=run_hello)
 
     slack = commands.add_parser("slack", help="help with the Slack connection")
